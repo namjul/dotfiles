@@ -30,6 +30,10 @@ vim.keymap.set('n', 'n', 'nzzzv', { desc = 'Search next' })
 vim.keymap.set('n', '<Tab>', 'za', { desc = 'Toggle fold' })
 vim.keymap.set('n', '<F6>', '<C-i>') -- Relying on ghostty to send C-i to F6, to avoid collision between <Tab> and <C-i> (have it send F6 instead for <C-i>).
 
+-- Insert-mode Tab and Shift-Tab live on the blink.cmp keymap.
+vim.keymap.set('x', '<Tab>', '>gv', { desc = 'Indent' })
+vim.keymap.set('x', '<S-Tab>', '<gv', { desc = 'Unindent' })
+
 vim.keymap.set(
   'n',
   '-',

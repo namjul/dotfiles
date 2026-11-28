@@ -594,6 +594,23 @@ end)
 
 later(function()
   add({ source = 'saghen/blink.cmp' })
+
+  -- On whitespace, Tab falls through to the built-in key (one 'shiftwidth').
+  -- Shift-Tab removes one indent there, and backspaces any other whitespace.
+  local function feed(keys)
+    vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, true, true), 'nt', false)
+    return true
+  end
+
+  local function column() return vim.api.nvim_win_get_cursor(0)[2] end
+
+  local function in_whitespace()
+    local col = column()
+    return col == 0 or vim.api.nvim_get_current_line():sub(col, col):match('%s')
+  end
+
+  local function in_leading_indent() return vim.api.nvim_get_current_line():sub(1, column()):find('^%s*$') ~= nil end
+
   require('blink.cmp').setup({
     snippets = { preset = 'luasnip' },
     keymap = {
@@ -612,6 +629,31 @@ later(function()
             cmp.accept()
           end
         end,
+      },
+      ['<Tab>'] = {
+        function(cmp)
+          if not cmp.is_menu_visible() then return end
+          if #cmp.get_items() == 1 then return cmp.accept({ index = 1 }) end
+          return cmp.select_next()
+        end,
+        'snippet_forward',
+        function(cmp)
+          if in_whitespace() then return end
+          cmp.show()
+          return true
+        end,
+        'fallback',
+      },
+      ['<S-Tab>'] = {
+        function(cmp)
+          if cmp.is_menu_visible() then return cmp.select_prev() end
+        end,
+        'snippet_backward',
+        function()
+          if in_leading_indent() then return feed('<C-d>') end
+          if in_whitespace() then return feed('<BS>') end
+        end,
+        'fallback',
       },
     },
     sources = {
