@@ -54,6 +54,7 @@ variables(({ identity }) => ({
     ".pi/agent/themes/gruvbox-light-soft.json",
     ".config/mise/config.toml",
     ".config/bat/config",
+    ".gemini/config/skills.json",
     // symlinked directories
     ".xmonad",
     ".config/pitchfork",
@@ -181,6 +182,7 @@ variables(({ identity }) => ({
     ".agents/prompts/commit-plan.md",
     ".agents/prompts/commit-if-clear.md",
     ".agents/prompts/plan.md",
+    ".agents/prompts/caveman.md",
     ".agents/prompts/present.md",
     ".agents/prompts/wn.md",
     ".agents/prompts/code.md",
@@ -190,7 +192,6 @@ variables(({ identity }) => ({
     ".agents/prompts/variants.md",
     ".agents/prompts/causal.md",
     ".agents/prompts/ontoedit.md",
-    ".agents/prompts/tutor.md",
     ".agents/prompts/handoff.md",
     ".agents/prompts/mannered-prose.md",
     ".agents/prompts/explain-plainly.md",
@@ -207,10 +208,7 @@ variables(({ identity }) => ({
     ".agents/prompts/stop.md",
     ".agents/prompts/releasing-unnecessary-complexity.md"
   ],
-  rules: [
-    ".agents/rules/caveman.md",
-  ],
-  agents: [".agents/AGENTS.md", ".agents/CLAUDE.md"],
+  agents: [".agents/AGENTS.md"],
   wireguard: [
     ".config/wireguard/work.conf",
   ],
@@ -302,15 +300,10 @@ if (import.meta.main) {
     }
     case "agents": {
       const piDestination = path.home.join(".pi", "agent");
-      const destinations = [
-        piDestination,
-        path.home.join(".claude"),
-        path.home.join(".config", "opencode"),
-      ];
 
       const skills = variable.paths("skills");
       for (const src of skills) {
-        for (const dest of destinations) {
+        for (const dest of [path.home.join(".agents")]) {
           const r = await file({
             force: true,
             path: dest.join("skills", src.basename),
@@ -332,18 +325,11 @@ if (import.meta.main) {
         assert.result(r);
       }
 
-      const rules = variable.paths("rules");
-      for (const src of rules) {
-        for (const dest of destinations) {
-          const r = await file({
-            force: true,
-            path: dest.join("rules", src.basename),
-            src: path.aspect.join("files", src),
-            state: "link",
-          });
-          assert.result(r);
-        }
-      }
+      const destinations = [
+        piDestination,
+        path.home.join(".gemini"),
+        path.home.join(".claude"),
+      ];
 
       const agents = variable.paths("agents");
       for (const src of agents) {
