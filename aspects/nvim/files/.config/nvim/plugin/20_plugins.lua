@@ -661,16 +661,8 @@ later(function()
         end,
         'snippet_backward',
         function()
-          if in_leading_indent() then return feed(vim.bo.expandtab and '<C-d>' or '<BS>') end
-          if not in_whitespace() then return end
-          if vim.bo.expandtab then return feed('<BS>') end
-          local previous = vim.api.nvim_get_current_line():sub(column(), column())
-          if previous ~= ' ' then return feed('<BS>') end
-          return feed(
-            '<C-\\><C-o>:setlocal expandtab<CR>' -- one command, still in insert
-              .. '<BS>' -- deletes back to the previous tab stop while expandtab is on
-              .. '<C-\\><C-o>:setlocal noexpandtab<CR>' -- restore hard tabs in this buffer
-          )
+          if in_leading_indent() then return feed('<C-d>') end
+          if in_whitespace() then return feed('<BS>') end
         end,
         'fallback',
       },
