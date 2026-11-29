@@ -1,0 +1,462 @@
+#!/usr/bin/env node
+// Writing tools for the active selection (or clipboard fallback):
+// pick Translate / Proofread / Correct via dmenu, transform via OpenRouter / OpenAI / Gemini,
+// and review/edit in a floating Neovim window that copies back on save.
+
+"use strict";
+
+const { execFileSync, spawn, spawnSync } = require("node:child_process");
+const { existsSync, mkdtempSync, writeFileSync } = require("node:fs");
+const { homedir } = require("node:os");
+const { join } = require("node:path");
+
+const APP_NAME = "Writing Tool";
+const NOTIFY_SYNC_HINT = "string:x-canonical-private-synchronous:writing-tool";
+const DEFAULT_TARGET_LANG = "German";
+const REQUEST_TIMEOUT_MS = 30_000;
+
+const PROVIDERS = {
+  openrouter: {
+    envKey: "OPENROUTER_API_KEY",
+    endpoint: "https://openrouter.ai/api/v1/chat/completions",
+    defaultModel: "google/gemini-2.5-flash-lite",
+  },
+  openai: {
+    envKey: "OPENAI_API_KEY",
+    endpoint: "https://api.openai.com/v1/chat/completions",
+    defaultModel: "gpt-4o-mini",
+  },
+  gemini: {
+    envKey: "GEMINI_API_KEY",
+    endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+    defaultModel: "gemini-3.5-flash-lite",
+  },
+};
+
+const PROVIDER_ORDER = ["openrouter", "openai", "gemini"];
+const ACTIONS = ["Translate", "Proofread", "Correct"];
+
+const buildSystemPrompt = (action, targetLang) => {
+  switch (action) {
+    case "Translate":
+      return `You are a translation engine. Translate the user's text to ${targetLang}. If the source is already ${targetLang}, translate to English instead. Output ONLY the translation. Preserve formatting, line breaks, and code. No commentary, no quotes, no labels.`;
+    case "Proofread":
+      return "You are a proofreader. Improve the user's text for grammar, clarity, flow, and naturalness while preserving the original language, meaning, and tone. Keep formatting and line breaks. Output ONLY the improved text. No commentary, no quotes, no labels.";
+    case "Correct":
+      return "You are a minimal-edit corrector. Fix ONLY grammar, spelling, and punctuation errors in the user's text. Do NOT rephrase, restructure, or improve style. Preserve the original language, wording, tone, formatting, and line breaks as much as possible. If the text is already correct, return it unchanged. Output ONLY the corrected text. No commentary, no quotes, no labels.";
+    default:
+      return undefined;
+  }
+};
+
+const notify = (title, body, { urgency = "normal", expireMs = 5000, sync = false } = {}) => {
+  const args = [
+    `--app-name=${APP_NAME}`,
+    `--urgency=${urgency}`,
+    `--expire-time=${expireMs}`,
+    `--hint=${NOTIFY_SYNC_HINT}`,
+    title,
+    String(body).slice(0, 500),
+  ];
+  try {
+    if (sync) {
+      execFileSync("notify-send", args, { stdio: "ignore" });
+    } else {
+      const child = spawn("notify-send", args, { detached: true, stdio: "ignore" });
+      child.on("error", () => {});
+      child.unref();
+    }
+  } catch {
+    // Notification daemon may be unavailable.
+  }
+};
+
+const fail = (message) => {
+  notify(APP_NAME, message, { urgency: "critical", expireMs: 8000, sync: true });
+  process.stderr.write(`${APP_NAME}: ${message}\n`);
+  process.exit(1);
+};
+
+// Ask for text/plain first so browsers/LibreOffice do not hand back text/html.
+// Skip the untyped retry when wl-paste reports the selection itself is empty.
+const wlPaste = (extraArgs = []) => {
+  const first = spawnSync("wl-paste", [...extraArgs, "-t", "text/plain", "--no-newline"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  if (first.error) {
+    if (first.error.code === "ENOENT") fail("wl-paste is required (install wl-clipboard).");
+    return "";
+  }
+  if (first.status === 0 && first.stdout) return first.stdout;
+  if (/Nothing is copied/i.test(first.stderr || "")) return "";
+
+  const fallback = spawnSync("wl-paste", [...extraArgs, "--no-newline"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  return fallback.status === 0 ? fallback.stdout || "" : "";
+};
+
+// Clear PRIMARY after reading so the next invocation falls through to clipboard
+// until an app publishes a new selection.
+const clearPrimary = () => {
+  try {
+    const child = spawn("wl-copy", ["--primary", "--clear"], {
+      detached: true,
+      stdio: "ignore",
+    });
+    child.on("error", () => {});
+    child.unref();
+  } catch {
+    // The text is already taken. A failed clear only leaves the old offer.
+  }
+};
+
+const captureInput = () => {
+  const selected = wlPaste(["--primary"]).trim();
+  if (selected) {
+    clearPrimary();
+    return { text: selected, source: "selection" };
+  }
+
+  const copied = wlPaste().trim();
+  if (copied) {
+    return { text: copied, source: "clipboard" };
+  }
+
+  return undefined;
+};
+
+const pickAction = (cliAction) => {
+  if (cliAction) {
+    const match = ACTIONS.find((a) => a.toLowerCase() === cliAction.toLowerCase());
+    if (!match) fail(`Unknown action "${cliAction}". Use: ${ACTIONS.join(", ")}`);
+    return match;
+  }
+
+  const input = `${ACTIONS.join("\n")}\n`;
+  const pickers = [
+    ["wofi", ["--dmenu", "--prompt", APP_NAME]],
+    ["fuzzel", ["--dmenu", "--prompt", `${APP_NAME}: `]],
+    ["rofi", ["-dmenu", "-p", APP_NAME]],
+  ];
+
+  for (const [bin, args] of pickers) {
+    try {
+      const choice = execFileSync(bin, args, {
+        input,
+        encoding: "utf8",
+        stdio: ["pipe", "pipe", "ignore"],
+      }).trim();
+      return ACTIONS.find((a) => a.toLowerCase() === choice.toLowerCase());
+    } catch (error) {
+      if (error && error.code === "ENOENT") continue;
+      // User cancelled the menu (Esc).
+      return undefined;
+    }
+  }
+
+  fail("No menu program found (tried wofi, fuzzel, rofi).");
+};
+
+const resolveSecret = (keyName) => {
+  const fromEnv = (process.env[keyName] || "").trim();
+  if (fromEnv) return fromEnv;
+
+  const xdgConfig = process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
+  const fnoxConfig = join(xdgConfig, "fnox", "config.toml");
+  const ageKeyFile =
+    process.env.FNOX_AGE_KEY_FILE ||
+    process.env.SOPS_AGE_KEY_FILE ||
+    process.env.AGE_KEY_FILE ||
+    join(xdgConfig, "age", "key.txt");
+
+  const args = existsSync(fnoxConfig)
+    ? ["get", "-c", fnoxConfig, keyName]
+    : ["get", keyName];
+
+  try {
+    const value = execFileSync("fnox", args, {
+      encoding: "utf8",
+      env: { ...process.env, FNOX_AGE_KEY_FILE: ageKeyFile },
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (value) return value;
+  } catch {
+    // Secret unavailable via fnox.
+  }
+
+  return "";
+};
+
+const resolveProvider = () => {
+  const requested = (process.env.WRITING_TOOLS_PROVIDER || "").trim().toLowerCase();
+  if (requested) {
+    const spec = PROVIDERS[requested];
+    if (!spec) fail(`Unknown WRITING_TOOLS_PROVIDER "${requested}". Use: ${PROVIDER_ORDER.join(", ")}`);
+    const apiKey = resolveSecret(spec.envKey);
+    if (!apiKey) fail(`${spec.envKey} is not set in the environment and could not be read via fnox.`);
+    return {
+      name: requested,
+      endpoint: process.env.WRITING_TOOLS_ENDPOINT || spec.endpoint,
+      model: process.env.WRITING_TOOLS_MODEL || spec.defaultModel,
+      apiKey,
+    };
+  }
+
+  for (const name of PROVIDER_ORDER) {
+    const spec = PROVIDERS[name];
+    const apiKey = resolveSecret(spec.envKey);
+    if (apiKey) {
+      return {
+        name,
+        endpoint: process.env.WRITING_TOOLS_ENDPOINT || spec.endpoint,
+        model: process.env.WRITING_TOOLS_MODEL || spec.defaultModel,
+        apiKey,
+      };
+    }
+  }
+
+  fail("No API key found (checked OPENROUTER_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY via env and fnox).");
+};
+
+const callLlm = async ({ name, endpoint, apiKey, model, systemPrompt, text }) => {
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      temperature: 0.2,
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: text },
+      ],
+    }),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.error) {
+    const msg = data.error?.message || `HTTP ${response.status}`;
+    throw new Error(`${name} error: ${msg}`);
+  }
+
+  const output = (data.choices?.[0]?.message?.content ?? "").trim();
+  if (!output) {
+    throw new Error(`Empty response from ${name}.`);
+  }
+  return output;
+};
+
+const luaQuote = (value) => JSON.stringify(value);
+
+const buildReviewLua = ({ workDir, originalFile, resultFile, action, source }) => {
+  const showDiffByDefault = action !== "Translate";
+  const origHeader =
+    source === "clipboard"
+      ? " Original (from clipboard — verify text)"
+      : " Original (from selection)";
+  const resultHeader = ` ${action} Result — :wq / ZZ / <C-CR> copy · <Space>d diff · :q cancel`;
+
+  return [
+    `local work_dir = ${luaQuote(workDir)}`,
+    `local original_file = ${luaQuote(originalFile)}`,
+    `local result_file = ${luaQuote(resultFile)}`,
+    `local app_name = ${luaQuote(APP_NAME)}`,
+    `local notify_hint = ${luaQuote(NOTIFY_SYNC_HINT)}`,
+    `local diff_enabled = ${showDiffByDefault ? "true" : "false"}`,
+    "",
+    "pcall(function()",
+    "  vim.opt.diffopt = { 'internal', 'filler', 'closeoff', 'linematch:60', 'inline:word', 'algorithm:patience' }",
+    "end)",
+    "",
+    "local result_win = vim.api.nvim_get_current_win()",
+    "local result_buf = vim.api.nvim_get_current_buf()",
+    "",
+    "vim.o.backup = false",
+    "vim.o.writebackup = false",
+    "vim.bo[result_buf].swapfile = false",
+    "vim.bo[result_buf].fixendofline = false",
+    "vim.bo[result_buf].endofline = false",
+    `vim.wo[result_win].winbar = ${luaQuote(resultHeader)}`,
+    "",
+    "local orig_lines = vim.fn.readfile(original_file)",
+    "local orig_rows = 0",
+    "for _, line in ipairs(orig_lines) do",
+    "  orig_rows = orig_rows + math.max(1, math.ceil(#line / 72))",
+    "end",
+    "local max_orig_rows = math.max(5, math.floor(vim.o.lines / 2) - 2)",
+    "local split_height = math.min(max_orig_rows, math.max(2, orig_rows))",
+    "",
+    "vim.cmd('aboveleft ' .. split_height .. 'split ' .. vim.fn.fnameescape(original_file))",
+    "local orig_win = vim.api.nvim_get_current_win()",
+    "local orig_buf = vim.api.nvim_get_current_buf()",
+    "vim.bo[orig_buf].modifiable = false",
+    "vim.bo[orig_buf].readonly = true",
+    "vim.bo[orig_buf].buflisted = false",
+    "vim.bo[orig_buf].swapfile = false",
+    "vim.wo[orig_win].number = false",
+    "vim.wo[orig_win].relativenumber = false",
+    "vim.wo[orig_win].signcolumn = 'no'",
+    `vim.wo[orig_win].winbar = ${luaQuote(origHeader)}`,
+    "",
+    "local apply_window_opts = function()",
+    "  for _, win in ipairs({ orig_win, result_win }) do",
+    "    if vim.api.nvim_win_is_valid(win) then",
+    "      vim.wo[win].wrap = true",
+    "      vim.wo[win].linebreak = true",
+    "      vim.wo[win].foldenable = false",
+    "    end",
+    "  end",
+    "end",
+    "",
+    "local set_diff = function(enabled)",
+    "  diff_enabled = enabled",
+    "  for _, win in ipairs({ orig_win, result_win }) do",
+    "    if vim.api.nvim_win_is_valid(win) then",
+    "      vim.api.nvim_win_call(win, function()",
+    "        vim.cmd(enabled and 'diffthis' or 'diffoff')",
+    "      end)",
+    "    end",
+    "  end",
+    "  apply_window_opts()",
+    "  if enabled then vim.cmd('diffupdate') end",
+    "end",
+    "",
+    "set_diff(diff_enabled)",
+    "vim.api.nvim_set_current_win(result_win)",
+    "",
+    "local copy_result = function()",
+    "  vim.system({",
+    "    'sh', '-c', 'setsid wl-copy < \"$1\" >/dev/null 2>&1', '_', result_file,",
+    "  }):wait()",
+    "  vim.system({",
+    "    'notify-send',",
+    "    '--app-name=' .. app_name,",
+    "    '--expire-time=2500',",
+    "    '--hint=' .. notify_hint,",
+    "    app_name,",
+    "    'Copied — press Ctrl+V to paste',",
+    "  })",
+    "end",
+    "",
+    "local group = vim.api.nvim_create_augroup('WritingToolsReview', { clear = true })",
+    "",
+    "vim.api.nvim_create_autocmd('BufWritePost', {",
+    "  group = group,",
+    "  buffer = result_buf,",
+    "  callback = copy_result,",
+    "})",
+    "",
+    "vim.api.nvim_create_autocmd('WinClosed', {",
+    "  group = group,",
+    "  pattern = tostring(result_win),",
+    "  once = true,",
+    "  callback = function()",
+    "    vim.schedule(function() pcall(vim.cmd, 'qa!') end)",
+    "  end,",
+    "})",
+    "",
+    "vim.api.nvim_create_autocmd('VimLeavePre', {",
+    "  group = group,",
+    "  once = true,",
+    "  callback = function()",
+    "    pcall(vim.fn.delete, work_dir, 'rf')",
+    "  end,",
+    "})",
+    "",
+    "local accept = function()",
+    "  vim.cmd('silent write')",
+    "  vim.cmd('qa!')",
+    "end",
+    "",
+    "local toggle_diff = function()",
+    "  set_diff(not diff_enabled)",
+    "end",
+    "",
+    "for _, buf in ipairs({ orig_buf, result_buf }) do",
+    "  vim.keymap.set('n', '<leader>d', toggle_diff, { buffer = buf, silent = true, desc = 'Toggle diff view' })",
+    "end",
+    "vim.keymap.set('n', 'ZZ', accept, { buffer = result_buf, silent = true })",
+    "vim.keymap.set({ 'n', 'i' }, '<C-CR>', function()",
+    "  vim.cmd('stopinsert')",
+    "  accept()",
+    "end, { buffer = result_buf, silent = true })",
+    "",
+  ].join("\n");
+};
+
+const openReview = ({ original, result, action, source }) => {
+  const runtimeDir = process.env.XDG_RUNTIME_DIR || "/tmp";
+  const workDir = mkdtempSync(join(runtimeDir, "writing-tool-"));
+  const originalFile = join(workDir, "original.txt");
+  const resultFile = join(workDir, "result.txt");
+  const reviewScript = join(workDir, "review.lua");
+
+  writeFileSync(originalFile, original, { mode: 0o600 });
+  writeFileSync(resultFile, result, { mode: 0o600 });
+  writeFileSync(
+    reviewScript,
+    buildReviewLua({ workDir, originalFile, resultFile, action, source }),
+    { mode: 0o600 },
+  );
+
+  const child = spawn(join(__dirname, "launch-terminal"), [
+    "--app-id=writing-tool",
+    `--title=${APP_NAME} — ${action}`,
+    "nvim",
+    "-n",
+    "-i",
+    "NONE",
+    "-S",
+    reviewScript,
+    "--",
+    resultFile,
+  ], { detached: true, stdio: "ignore" });
+  child.unref();
+};
+
+const main = async () => {
+  const captured = captureInput();
+  if (!captured) {
+    notify(APP_NAME, "Nothing selected or copied.", { sync: true });
+    return;
+  }
+
+  const action = pickAction(process.argv[2]);
+  if (!action) return;
+
+  const targetLang = process.env.WRITING_TOOLS_LANG || process.env.TARGET_LANG || DEFAULT_TARGET_LANG;
+  const systemPrompt = buildSystemPrompt(action, targetLang);
+  const provider = resolveProvider();
+
+  const sourceNote = captured.source === "clipboard" ? " (from clipboard)" : "";
+  notify(APP_NAME, `${action}…${sourceNote}`, { expireMs: REQUEST_TIMEOUT_MS });
+
+  let result;
+  try {
+    result = await callLlm({
+      ...provider,
+      systemPrompt,
+      text: captured.text,
+    });
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+  }
+
+  notify(APP_NAME, `${action} ready`, { expireMs: 1500 });
+  openReview({
+    original: captured.text,
+    result,
+    action,
+    source: captured.source,
+  });
+};
+
+main().catch((error) => {
+  fail(error instanceof Error ? error.message : String(error));
+});

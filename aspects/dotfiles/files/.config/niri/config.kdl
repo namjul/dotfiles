@@ -241,6 +241,15 @@ window-rule {
     default-window-height { proportion 0.8; }
 }
 
+// Writing tool review window (bin/writing-tool). Match app-id, not foot, so other terminals stay tiled.
+window-rule {
+    match app-id="writing-tool"
+    open-floating true
+    default-floating-position x=10 y=10 relative-to="bottom-right"
+    default-column-width { fixed 720; }
+    default-window-height { fixed 420; }
+}
+
 window-rule {
     match app-id="Espanso.SyncTool"
     open-floating true
@@ -412,6 +421,7 @@ binds {
     Mod+Ctrl+Q hotkey-overlay-title="Calculator: omacalc" { spawn-sh "omacalc"; }
     Mod+G hotkey-overlay-title="Writing tools: translateonthego" { spawn "translateonthego"; }
     Mod+Z hotkey-overlay-title="Do not disturb" { spawn "do-not-disturb"; }
+    Mod+Shift+Y hotkey-overlay-title="Writing tool" { spawn "writing-tool"; }
 
     // ── Column width & edges ───────────────────────────────────────
     Mod+Home { focus-column-first; }
