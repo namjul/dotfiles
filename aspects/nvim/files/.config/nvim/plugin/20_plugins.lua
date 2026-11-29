@@ -595,8 +595,9 @@ end)
 later(function()
   add({ source = 'saghen/blink.cmp' })
 
-  -- On whitespace, Tab falls through to the built-in key (one 'shiftwidth').
-  -- Shift-Tab removes one indent there, and backspaces any other whitespace.
+  -- On whitespace, Tab falls through to the built-in key. With 'expandtab' that is
+  -- one 'shiftwidth'. With hard tabs it is a tab in the indent, and spaces out
+  -- to the next tab stop everywhere else.
   local function feed(keys)
     vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, true, true), 'nt', false)
     return true
@@ -610,6 +611,13 @@ later(function()
   end
 
   local function in_leading_indent() return vim.api.nvim_get_current_line():sub(1, column()):find('^%s*$') ~= nil end
+
+  -- Spaces out to the next tab stop. Width of the text left of the cursor is the screen column.
+  local function alignment_spaces()
+    local width = vim.fn.strdisplaywidth(vim.api.nvim_get_current_line():sub(1, column()))
+    local sw = vim.bo.softtabstop > 0 and vim.bo.softtabstop or vim.fn.shiftwidth()
+    return (' '):rep(sw - width % sw)
+  end
 
   require('blink.cmp').setup({
     snippets = { preset = 'luasnip' },
@@ -638,9 +646,12 @@ later(function()
         end,
         'snippet_forward',
         function(cmp)
-          if in_whitespace() then return end
-          cmp.show()
-          return true
+          if not in_whitespace() then
+            cmp.show()
+            return true
+          end
+          if vim.bo.expandtab or in_leading_indent() then return end
+          return feed(alignment_spaces())
         end,
         'fallback',
       },
@@ -650,8 +661,16 @@ later(function()
         end,
         'snippet_backward',
         function()
-          if in_leading_indent() then return feed('<C-d>') end
-          if in_whitespace() then return feed('<BS>') end
+          if in_leading_indent() then return feed(vim.bo.expandtab and '<C-d>' or '<BS>') end
+          if not in_whitespace() then return end
+          if vim.bo.expandtab then return feed('<BS>') end
+          local previous = vim.api.nvim_get_current_line():sub(column(), column())
+          if previous ~= ' ' then return feed('<BS>') end
+          return feed(
+            '<C-\\><C-o>:setlocal expandtab<CR>' -- one command, still in insert
+              .. '<BS>' -- deletes back to the previous tab stop while expandtab is on
+              .. '<C-\\><C-o>:setlocal noexpandtab<CR>' -- restore hard tabs in this buffer
+          )
         end,
         'fallback',
       },
