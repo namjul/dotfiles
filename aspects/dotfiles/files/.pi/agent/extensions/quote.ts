@@ -1,31 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { getNativeClipboard } from '@earendil-works/pi-tui'
-
-const requireLocal = createRequire(import.meta.url)
-
-function loadSelectionHookModule(): unknown {
-  const loaders = [requireLocal]
-  try {
-    loaders.push(
-      createRequire(
-        join(dirname(dirname(process.execPath)), 'lib/node_modules/selection-hook/package.json')
-      )
-    )
-  } catch {
-    // No selection-hook install beside this Node.
-  }
-
-  for (const load of loaders) {
-    try {
-      return load('selection-hook')
-    } catch {
-      // Try the next place.
-    }
-  }
-}
 
 export type QuoteSource = 'argument' | 'selection' | 'clipboard'
 export type QuoteResult = { text: string; source: QuoteSource }
@@ -35,19 +10,6 @@ export type QuoteResult = { text: string; source: QuoteSource }
 let seenClipboard: string | undefined
 let seenSelection = ''
 let lastQuoted = ''
-
-type SelectionHookInstance = {
-  start(config?: {
-    enableClipboard?: boolean
-    selectionPassiveMode?: boolean
-    debug?: boolean
-  }): boolean
-  stop(): boolean
-  cleanup?(): void
-  getCurrentSelection(): { text?: string } | null
-}
-
-type SelectionHookConstructor = new () => SelectionHookInstance
 
 function readClipboardCommand(command: string, args: string[]): string {
   try {
@@ -92,32 +54,23 @@ async function readClipboard(): Promise<string> {
   return ''
 }
 
-function sleep(milliseconds: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
-}
-
-function readSelectionHook(): string | undefined {
-  try {
-    const mod = loadSelectionHookModule() as
-      | SelectionHookConstructor
-      | { default?: SelectionHookConstructor }
-      | undefined
-    const SelectionHook = typeof mod === 'function' ? mod : mod?.default
-    if (!SelectionHook) return
-
-    const hook = new SelectionHook()
-    try {
-      if (!hook.start({ enableClipboard: false, selectionPassiveMode: true, debug: false })) return
-      sleep(30)
-      const text = hook.getCurrentSelection()?.text?.trim()
-      return text || undefined
-    } finally {
-      hook.stop()
-      hook.cleanup?.()
-    }
-  } catch {
-    return
+function readPrimarySelection(): string {
+  if (process.env.WAYLAND_DISPLAY) {
+    const text = readClipboardCommand('wl-paste', ['--primary', '--no-newline', '--type', 'text'])
+    if (text) return text
   }
+
+  const commands: Array<[string, string[]]> = [
+    ['xclip', ['-selection', 'primary', '-out']],
+    ['xsel', ['--primary', '--output']]
+  ]
+
+  for (const [command, args] of commands) {
+    const text = readClipboardCommand(command, args)
+    if (text) return text
+  }
+
+  return ''
 }
 
 type LiveSelectionReader = {
@@ -153,14 +106,14 @@ function remember(result: QuoteResult | undefined): QuoteResult | undefined {
 
 /**
  * Freshness decides the source, not availability. A copy made since the last
- * lookup outranks the selection hook, because PRIMARY keeps advertising a
+ * lookup outranks the primary selection, because PRIMARY keeps advertising a
  * browser selection long after the highlight is gone, which would otherwise
  * shadow the text just copied from the transcript.
  */
 async function readQuoteSource(ctx: ExtensionContext): Promise<QuoteResult | undefined> {
   const live = await readLiveTuiSelection(ctx)
   const clipboard = (await readClipboard()).trim()
-  const selection = readSelectionHook() ?? ''
+  const selection = readPrimarySelection().trim()
   const clipboardCopied = seenClipboard !== undefined && clipboard !== seenClipboard
   const selectionChanged = selection !== '' && selection !== seenSelection
 
