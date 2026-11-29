@@ -73,6 +73,7 @@ This page is a 1:1 index of the functions you own here. Extra functions defined 
 | `transcode-video-4K.fish` | `transcode-video-4K` | ffmpeg HEVC re-encode + AAC; does not scale to 4K |
 | `try.fish` | `try` | Autoload wrapper: `command try exec` then `eval` so `cd` happens in this shell (no `try init` at startup) |
 | `tsl.fish` | `tsl` | Tiled tmux panes all running the same command |
+| `wf.fish` | `wf` | Create or switch to the session named after `<path>`'s folder (default `~/code/wienfluss`) |
 | `y.fish` | `y` | `yazi` and `cd` to the last directory |
 | `yazicd.fish` | `yazicd` | Same as `y` (bound to Alt-O) |
 | `zd.fish` | `zd` | Real path → `cd`; else zoxide `z` |
