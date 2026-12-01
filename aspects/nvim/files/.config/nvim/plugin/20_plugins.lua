@@ -127,6 +127,41 @@ now_if_args(function()
     },
   })
 
+  local minipick = require('mini.pick')
+  minipick.setup({
+    mappings = {
+      refine = '<C-g>',
+      refine_marked = '<M-g>',
+      move_start = '<C-j>',
+    },
+  })
+  vim.ui.select = minipick.ui_select
+
+  local miniextra = require('mini.extra')
+  miniextra.setup()
+
+  minipick.registry.projects = function()
+    local cwd = vim.fn.expand('~/code')
+    local choose = function(item)
+      vim.schedule(function() minipick.builtin.files(nil, { source = { cwd = item.path } }) end)
+    end
+    return miniextra.pickers.explorer({ cwd = cwd }, { source = { choose = choose } })
+  end
+
+  minipick.registry.dotfiles = function()
+    local cwd = vim.fn.expand('~/.dotfiles')
+    return MiniPick.builtin.files(nil, { source = { cwd = cwd } })
+  end
+
+  minipick.registry.memex = function()
+    local cwd = vim.fn.expand('~/Dropbox/memex')
+    -- local mappings = { wipeout = { char = '<C-d>', func = function ()
+    --   print('TODO: https://github.com/nvim-telescope/telescope-live-grep-args.nvim')
+    -- end  } }
+    -- return MiniExtra.pickers.cli({ cwd = cwd }, { mappings = mappings })
+    return miniextra.pickers.explorer({ cwd = cwd })
+  end
+
   local set_cwd = function()
     local path = (minifiles.get_fs_entry() or {}).path
     if path == nil then return vim.notify('Cursor is not on valid entry') end
@@ -235,7 +270,6 @@ now_if_args(function()
 end)
 
 -- Step two ===
-later(function() require('mini.extra').setup() end)
 
 later(function() require('mini.bracketed').setup() end)
 
@@ -823,42 +857,6 @@ later(function()
     lazy_paths = { '~/.config/nvim/lua/namjul/snippets' },
     -- paths = {"~/.config/nvim/lua/namjul/snippets"}
   })
-end)
-
-later(function()
-  local minipick = require('mini.pick')
-  minipick.setup({
-    mappings = {
-      refine = '<C-g>',
-      refine_marked = '<M-g>',
-      move_start = '<C-j>',
-    },
-  })
-  vim.ui.select = minipick.ui_select
-
-  local miniextra = require('mini.extra')
-
-  minipick.registry.projects = function()
-    local cwd = vim.fn.expand('~/code')
-    local choose = function(item)
-      vim.schedule(function() minipick.builtin.files(nil, { source = { cwd = item.path } }) end)
-    end
-    return miniextra.pickers.explorer({ cwd = cwd }, { source = { choose = choose } })
-  end
-
-  minipick.registry.dotfiles = function()
-    local cwd = vim.fn.expand('~/.dotfiles')
-    return MiniPick.builtin.files(nil, { source = { cwd = cwd } })
-  end
-
-  minipick.registry.memex = function()
-    local cwd = vim.fn.expand('~/Dropbox/memex')
-    -- local mappings = { wipeout = { char = '<C-d>', func = function ()
-    --   print('TODO: https://github.com/nvim-telescope/telescope-live-grep-args.nvim')
-    -- end  } }
-    -- return MiniExtra.pickers.cli({ cwd = cwd }, { mappings = mappings })
-    return miniextra.pickers.explorer({ cwd = cwd })
-  end
 end)
 
 later(function() require('mini.visits').setup() end)
