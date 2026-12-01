@@ -99,6 +99,7 @@ variables(({ identity }) => ({
     ".local/bin/mount-shares",
     ".local/bin/keepassxc-wf",
     ".local/bin/toggle-mic-mute",
+    ".local/bin/toggle-output-mute",
     ".local/bin/theme-mode",
     ".local/bin/theme-apply",
     ".local/bin/wofi",

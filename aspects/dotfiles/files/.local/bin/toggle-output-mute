@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+sync_led() {
+  [[ -e /sys/class/leds/platform::mute/brightness ]] || return 0
+  local v=0
+  wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null | grep -q MUTED && v=1
+  brightnessctl --device='platform::mute' set "$v" >/dev/null 2>&1 || true
+}
+
+case "${1:-toggle}" in
+  on)
+    wpctl set-mute @DEFAULT_AUDIO_SINK@ 1 2>/dev/null || true
+    sync_led
+    ;;
+  off)
+    wpctl set-mute @DEFAULT_AUDIO_SINK@ 0 2>/dev/null || true
+    sync_led
+    ;;
+  toggle)
+    wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
+    sync_led
+    if wpctl get-volume @DEFAULT_AUDIO_SINK@ | grep -q MUTED; then
+      swayosd-client --output-volume mute >/dev/null 2>&1 || true
+    else
+      swayosd-client --output-volume unmute >/dev/null 2>&1 || true
+    fi
+    sleep 0.15
+    sync_led
+    ;;
+  sync)
+    sync_led
+    ;;
+  sync-wait)
+    for _ in $(seq 1 60); do
+      wpctl get-volume @DEFAULT_AUDIO_SINK@ >/dev/null 2>&1 && break
+      sleep 0.5
+    done
+    sync_led
+    ;;
+  *)
+    echo "Usage: $(basename "$0") [toggle|on|off|sync|sync-wait]" >&2
+    exit 1
+    ;;
+esac

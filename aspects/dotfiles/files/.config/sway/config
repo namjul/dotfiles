@@ -90,6 +90,7 @@ exec nm-applet
 exec kanshi
 
 exec sh -c 'sleep 3 && toggle-mic-mute off'
+exec toggle-output-mute sync-wait
 
 # mako, polkit-gnome, udiskie, swayosd: systemd user units (aspects/systemd:session)
 
@@ -111,7 +112,7 @@ bindsym $mod+Ctrl+Right move workspace to output right
 # Volume OSD (swayosd; i3 keeps pactl)
 bindsym XF86AudioRaiseVolume exec swayosd-client --output-volume raise
 bindsym XF86AudioLowerVolume exec swayosd-client --output-volume lower
-bindsym XF86AudioMute exec swayosd-client --output-volume mute-toggle
+bindsym XF86AudioMute exec toggle-output-mute
 bindsym XF86AudioMicMute exec toggle-mic-mute
 
 # Brightness OSD (swayosd)
