@@ -786,6 +786,14 @@ later(function()
       local overseer = require('overseer')
       overseer.setup()
       overseer.register_template({
+        name = 'Pomo10',
+        builder = function(params)
+          return {
+            cmd = { 'pomo', '10', 'rest' },
+          }
+        end,
+      })
+      overseer.register_template({
         name = 'Pomo25',
         builder = function(params)
           return {
