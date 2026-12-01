@@ -1,16 +1,20 @@
 {
   "theme": "gruvbox-light-soft/gruvbox-dark-soft",
-  "defaultProvider": "cursor",
   "tuiMode": "fullscreen",
-  "defaultModel": "cursor/composer-2-5",
+  "terminal": {
+    "hyperlinks": true
+  },
   "defaultTools": [
     "+codemode"
   ],
+  "defaultThinkingLevel": "high",
+  "defaultProvider": "cursor",
+  "defaultModel": "composer-2-5",
   "enabledModels": [
     "openrouter/deepseek/deepseek-v4.1-flash-1017",
     "cursor/grok-4.7@256k",
-    "cursor/gpt-5.6-luna@272k",
-    "cursor/composer-2-5"
+    "cursor/composer-2-5",
+    "cursor/gpt-5.6-luna@272k"
   ],
   "packages": [
     "npm:pi-cursor-sdk",
@@ -24,9 +28,6 @@
   "showCacheMissNotices": false,
   "compaction": {
     "reserveTokens": 54400
-  },
-  "terminal": {
-    "hyperlinks": true
   },
   "lastChangelogVersion": "1.6.0",
   "extensionChangelogVersions": {
