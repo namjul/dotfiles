@@ -5,18 +5,18 @@
       "headers": {
         "Authorization": "Bearer ${DOCMOST_API_KEY}"
       },
-      "exposure": "direct"
+      "exposure": "codemode"
     },
     "chrome-devtools": {
       "command": "aubx",
       "args": [
-        "chrome-devtools-mcp@latest",
+        "chrome-devtools-mcp@1.14.0",
         "--executablePath=/usr/bin/chromium"
       ]
     },
     "daisyui-github": {
       "url": "https://gitmcp.io/saadeghi/daisyui",
-      "exposure": "direct"
+      "exposure": "codemode"
     }
   }
 }
