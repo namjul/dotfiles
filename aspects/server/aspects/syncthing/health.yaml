@@ -1,0 +1,7 @@
+endpoints:
+  - name: syncthing
+    group: homelab
+    url: "https://sync.{{ vars.DNS_DOMAIN }}/"
+    interval: 60s
+    conditions:
+      - "[STATUS] == 200"

@@ -1,0 +1,7 @@
+endpoints:
+  - name: actualbudget
+    group: homelab
+    url: "https://budget.{{ vars.DNS_DOMAIN }}/"
+    interval: 60s
+    conditions:
+      - "[STATUS] == 200"

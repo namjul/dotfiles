@@ -9,6 +9,10 @@ ANKI_VERSION = "24.06.3"
 source = "caddyfile"
 template = true
 
+[bootstrap.files."/root/.config/health/config/anki.yaml"]
+source = "health.yaml"
+template = true
+
 [bootstrap.files."/root/.config/anki/compose/compose.yaml"]
 source = "compose.yaml"
 

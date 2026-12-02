@@ -1,0 +1,8 @@
+endpoints:
+  - name: anki
+    group: homelab
+    url: "https://anki.{{ vars.DNS_DOMAIN }}/"
+    interval: 60s
+    conditions:
+      - "[CONNECTED] == true"
+      - "[STATUS] < 500"

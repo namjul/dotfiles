@@ -1,0 +1,18 @@
+services:
+  health:
+    container_name: health
+    image: ghcr.io/twin/gatus:${GATUS_VERSION:?}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8085:8080"
+    dns:
+      - "${DNS_SERVER_IP:?}"
+    environment:
+      GATUS_CONFIG_PATH: /config
+      SSL_CERT_DIR: /etc/ssl/certs:/etc/ssl/caddy
+    group_add:
+      - "${HOMELAB_GID:?}"
+    volumes:
+      - ${XDG_CONFIG_HOME}/health/config:/config:ro
+      - ${XDG_DATA_HOME}/health:/data
+      - ${XDG_DATA_HOME}/caddy/pki/authorities/local/root.crt:/etc/ssl/caddy/root.crt:ro

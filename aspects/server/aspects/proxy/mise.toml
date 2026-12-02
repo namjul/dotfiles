@@ -15,6 +15,10 @@ notify = ["proxy"]
 source = "caddyfile"
 template = true
 
+[bootstrap.files."/root/.config/health/config/proxy.yaml"]
+source = "health.yaml"
+template = true
+
 [bootstrap.services.proxy]
 state = "running"
 enabled = true

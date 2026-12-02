@@ -14,10 +14,13 @@ Deploy is **bootstrap-only** from the laptop: `mise run converge` → `mise boot
 | **syncthing** | Tailnet-only Syncthing hub — Docker via `[bootstrap.compose.syncthing]` in `aspects/syncthing/mise.toml` (`.mise/conf.d/syncthing`) | `aspects/syncthing/CONTEXT.md` |
 | **dns** | CoreDNS private resolver — Docker via `[bootstrap.compose.coredns]` in `aspects/dns/mise.toml` (`.mise/conf.d/dns`) | `aspects/dns/CONTEXT.md` |
 | **proxy** | CORS proxy for tailnet browser consumers — systemd unit `proxy.service` via `[bootstrap.files]` in `aspects/proxy/mise.toml` (`.mise/conf.d/proxy`) | `aspects/proxy/CONTEXT.md` |
+| **health** | Gatus uptime probes — Docker via `[bootstrap.compose.health]` in `aspects/health/mise.toml` (`.mise/conf.d/health`) | `aspects/health/CONTEXT.md` |
 
 **Caddy:** binary and unit from bootstrap; unit loads `EnvironmentFile=-/etc/environment`; PKI at `$XDG_DATA_HOME/caddy/…`. **Anki:** compose at `$XDG_CONFIG_HOME/anki/compose`, env at `$XDG_CONFIG_HOME/anki/compose.env`, sync data at `$XDG_DATA_HOME/anki/sync`, served at `anki.homelab.xyz` with the Caddy site bound to `DNS_SERVER_IP`. **Actual Budget:** compose at `$XDG_CONFIG_HOME/actualbudget/compose`, env at `$XDG_CONFIG_HOME/actualbudget/compose.env`, data at `$XDG_DATA_HOME/actualbudget`, served at `budget.homelab.xyz` with the Caddy site bound to `DNS_SERVER_IP`. **CoreDNS:** compose at `$XDG_CONFIG_HOME/coredns/compose`, Corefile and private records at `$XDG_CONFIG_HOME/coredns/`. **Proxy:** Node script at `$XDG_CONFIG_HOME/proxy/server.mjs`, systemd unit `proxy.service`, served at `proxy.homelab.xyz` with the Caddy site bound to `DNS_SERVER_IP`. Shared container↔host RW uses Unix group **`homelab`** on the data dirs.
 
 **Tailscale:** `tailscaled` via bootstrap on **`converge`**; join from laptop **`tailscale:join`**. Laptop SSH ops live in **`aspects/server/mise.toml`**. Unix group **`homelab`** is declared in **`[bootstrap.groups]`** (before files); root is added via **`post-packages`** (`usermod`, not `[bootstrap.users]` — mise blocks managing `root`). **Syncthing:** the hub is published at `sync.homelab.xyz` through Caddy. The Caddy site and the sync listener bind the current `DNS_SERVER_IP`; the GUI process listens on `127.0.0.1:8384`, and the sync listener uses TCP and UDP port `22000`. Discovery, relays, NAT traversal, and the default folder are disabled by the Syncthing aspect; devices and folders remain in its mounted configuration across converges.
+
+**Health:** Gatus at `health.homelab.xyz` with per-aspect probe drop-ins under `$XDG_CONFIG_HOME/health/config/`. SQLite history at `$XDG_DATA_HOME/health/data.db`. Local listener `127.0.0.1:8085`.
 
 ## Mise tasks
 
@@ -31,7 +34,7 @@ Set `SERVER` per host. Flash / first boot stays manual (`config/user-data.yaml`)
 | `tailscale:join` | Laptop: one-time auth key → Pi `tailscale up` |
 | `tailscale:status` | SSH: `tailscale status` + tailnet IPv4 |
 | `caddy:root-ca` | `scp` internal CA from `$XDG_DATA_HOME/caddy/pki/…` on SERVER; `--trust` for local p11-kit |
-| `health` | SSH smoke checks (caddy, anki, actualbudget, syncthing, coredns, paths) + app hostname curls from laptop |
+| `health` | Laptop: query `https://health.homelab.xyz/api/v1/endpoints/statuses` (Tailscale DNS, TLS, Caddy, Gatus) |
 
 New host: `mise run local:prepare`, then `mise run converge`. Day-2: `mise run converge`.
 
@@ -57,6 +60,7 @@ New host: `mise run local:prepare`, then `mise run converge`. Day-2: `mise run c
 | Actual Budget | `actualbudget` | `aspects/actualbudget/CONTEXT.md` |
 | Syncthing hub | `syncthing` | `aspects/syncthing/CONTEXT.md` |
 | Private DNS resolver | `dns` | `aspects/dns/CONTEXT.md` |
+| Uptime / edge probes | `health` | `aspects/health/CONTEXT.md` |
 | Static sites / SSG builds | `website` | `archive/website/CONTEXT.md` (when promoted) |
 
 Design history: `docs/plans/2026-09-23-server-homelab-bootstrap-layout.md`.

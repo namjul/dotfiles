@@ -1,0 +1,11 @@
+endpoints:
+  - name: dns
+    group: homelab
+    url: "{{ vars.DNS_SERVER_IP }}"
+    interval: 60s
+    dns:
+      query-name: "anki.{{ vars.DNS_DOMAIN }}"
+      query-type: "A"
+    conditions:
+      - "[DNS_RCODE] == NOERROR"
+      - "[BODY] == {{ vars.DNS_SERVER_IP }}"

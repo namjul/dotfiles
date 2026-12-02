@@ -8,6 +8,10 @@ SYNCTHING_VERSION = "2.1.6"
 source = "caddyfile"
 template = true
 
+[bootstrap.files."/root/.config/health/config/syncthing.yaml"]
+source = "health.yaml"
+template = true
+
 [bootstrap.files."/root/.config/syncthing/compose/compose.yaml"]
 source = "compose.yaml"
 

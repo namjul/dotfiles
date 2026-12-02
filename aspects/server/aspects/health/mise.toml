@@ -1,0 +1,47 @@
+# Loaded via aspects/server/.mise/conf.d/health → this folder (config_root).
+
+[vars]
+GATUS_VERSION = "v5.38.0"
+DNS_DOMAIN = "homelab.xyz"
+DNS_SERVER_IP = "100.121.171.33"
+
+[bootstrap.files."/etc/caddy/conf.d/health.caddy"]
+source = "caddyfile"
+template = true
+
+[bootstrap.files."/root/.config/health/config/00-base.yaml"]
+source = "config.yaml"
+
+[bootstrap.files."/root/.config/health/compose/compose.yaml"]
+source = "compose.yaml"
+
+[bootstrap.directories."/root/.config/health/compose"]
+mode = "0755"
+
+[bootstrap.directories."/root/.config/health/config"]
+mode = "0755"
+
+[bootstrap.directories."/root/.local/share/health"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.files."/root/.config/health/compose.env"]
+template = true
+group = "homelab"
+mode = "0640"
+content = """
+XDG_CONFIG_HOME={{ vars.XDG_CONFIG_HOME }}
+XDG_DATA_HOME={{ vars.XDG_DATA_HOME }}
+HOMELAB_GID={{ exec(command='getent group homelab | cut -d: -f3') }}
+DNS_SERVER_IP={{ vars.DNS_SERVER_IP }}
+GATUS_VERSION={{ vars.GATUS_VERSION }}
+"""
+
+[bootstrap.compose.health]
+project_dir = "/root/.config/health/compose"
+files = ["compose.yaml"]
+env_files = ["/root/.config/health/compose.env"]
+project_name = "health"
+state = "running"
+remove_orphans = true
+depends_on = ["service:docker", "service:caddy"]

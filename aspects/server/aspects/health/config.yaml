@@ -1,0 +1,10 @@
+storage:
+  type: sqlite
+  path: /data/data.db
+
+web:
+  port: 8080
+
+ui:
+  title: Homelab Health
+  header: Homelab

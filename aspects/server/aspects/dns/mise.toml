@@ -12,6 +12,10 @@ source = "Corefile"
 template = true
 mode = "0644"
 
+[bootstrap.files."/root/.config/health/config/dns.yaml"]
+source = "health.yaml"
+template = true
+
 [bootstrap.directories."/root/.config/coredns/compose"]
 mode = "0755"
 

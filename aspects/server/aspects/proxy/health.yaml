@@ -1,0 +1,7 @@
+endpoints:
+  - name: proxy
+    group: homelab
+    url: "https://proxy.{{ vars.DNS_DOMAIN }}/"
+    interval: 60s
+    conditions:
+      - "[STATUS] == 400"
