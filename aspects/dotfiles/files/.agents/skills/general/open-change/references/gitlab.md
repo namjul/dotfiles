@@ -38,7 +38,7 @@ glab api "projects/:id/repository/branches/<urlencoded-branch>"
 cat > /tmp/open-change-body.md <<'MD'
 Add a setting to turn off toasts. There is no way to stop these toasts today.
 
-Closes #74.
+Ref #74.
 MD
 
 glab mr create \
