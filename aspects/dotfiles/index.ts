@@ -152,6 +152,7 @@ variables(({ identity }) => ({
     ".agents/skills/general/reflect",
     ".agents/skills/general/research",
     ".agents/skills/general/socratic-tutor",
+    ".agents/skills/general/tg-cli",
     ".agents/skills/general/timewarrior",
     ".agents/skills/general/website-rebuild-workflow",
     ".agents/skills/general/yt-dlp",

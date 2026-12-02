@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# Log in to tg-cli via Telegram QR (Telethon). Use when phone/SMS codes never arrive.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: tg-qr-login [--reset]
+
+  Link Telegram for tg-cli by scanning a QR code (Settings → Devices → Link Desktop Device).
+
+  Reads TG_API_ID, TG_API_HASH, and DATA_DIR from the environment (same as tg).
+  If credentials are missing, re-runs under `fnox exec` when fnox is available.
+
+Options:
+  --reset   Move existing session file to *.bak before login
+  -h, --help
+EOF
+}
+
+reset=0
+for arg in "$@"; do
+  case "$arg" in
+    --reset) reset=1 ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $arg" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ ! -t 0 ]]; then
+  echo "tg-qr-login must run in an interactive terminal (stdin TTY)." >&2
+  exit 1
+fi
+
+if [[ -z "${TG_API_ID:-}" || -z "${TG_API_HASH:-}" ]]; then
+  if command -v fnox >/dev/null 2>&1; then
+    exec fnox exec -- "$0" "$@"
+  fi
+  echo "TG_API_ID and TG_API_HASH must be set (or use fnox)." >&2
+  exit 1
+fi
+
+tg_bin=""
+if command -v tg >/dev/null 2>&1; then
+  tg_bin=$(command -v tg)
+elif command -v mise >/dev/null 2>&1; then
+  tg_bin=$(mise which tg 2>/dev/null || true)
+fi
+
+if [[ -z "$tg_bin" || ! -e "$tg_bin" ]]; then
+  echo "tg not found; install kabi-tg-cli (mise/pipx)." >&2
+  exit 1
+fi
+
+tg_real=$(readlink -f "$tg_bin")
+py=$(head -1 "$tg_real" | sed 's/^#!//')
+if [[ -z "$py" || ! -x "$py" ]]; then
+  py="$(dirname "$tg_real")/python"
+fi
+if [[ ! -x "$py" ]]; then
+  echo "Could not resolve Python for tg (tried shebang and ${py})." >&2
+  exit 1
+fi
+
+export TG_QR_LOGIN_RESET="$reset"
+exec "$py" - <<'PY'
+from __future__ import annotations
+
+import asyncio
+import os
+import shutil
+import subprocess
+from datetime import datetime
+from pathlib import Path
+
+from telethon import TelegramClient
+
+
+def tg_data_dir() -> Path:
+    """Match tg_cli.config.get_data_dir (DATA_DIR or XDG …/tg-cli)."""
+    raw = os.environ.get("DATA_DIR", "")
+    if raw:
+        path = Path(raw).expanduser()
+        if not path.is_absolute():
+            path = Path.cwd() / path
+        return path
+    if xdg := os.environ.get("XDG_DATA_HOME", ""):
+        return Path(xdg).expanduser() / "tg-cli"
+    return Path.home() / ".local" / "share" / "tg-cli"
+
+
+def session_path(data_dir: Path) -> Path:
+    name = os.environ.get("TG_SESSION_NAME", "tg_cli")
+    return data_dir / name
+
+
+def maybe_reset_session(session_base: Path) -> None:
+    if os.environ.get("TG_QR_LOGIN_RESET") != "1":
+        return
+    for suffix in (".session", ".session-journal"):
+        path = Path(f"{session_base}{suffix}")
+        if not path.exists():
+            continue
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        dest = path.with_name(f"{path.name}.bak.{stamp}")
+        shutil.move(path, dest)
+        print(f"Backed up {path} → {dest}")
+
+
+def show_qr(url: str) -> None:
+    print("\nOn your phone: Telegram → Settings → Devices → Link Desktop Device\n")
+    print(f"URL: {url}\n")
+    if shutil.which("qrencode"):
+        subprocess.run(["qrencode", "-t", "ANSIUTF8", url], check=False)
+    else:
+        print("(Install qrencode for a terminal QR diagram.)")
+
+
+async def main() -> int:
+    api_id = int(os.environ["TG_API_ID"])
+    api_hash = os.environ["TG_API_HASH"]
+
+    data_dir = tg_data_dir()
+    data_dir.mkdir(parents=True, exist_ok=True)
+    session = session_path(data_dir)
+    maybe_reset_session(session)
+
+    client = TelegramClient(str(session), api_id, api_hash)
+    await client.connect()
+
+    if await client.is_user_authorized():
+        me = await client.get_me()
+        phone = f"+{me.phone}" if me and me.phone else "—"
+        print(f"Already logged in as {me.first_name} ({phone})")
+        await client.disconnect()
+        return 0
+
+    qr = await client.qr_login()
+    show_qr(qr.url)
+    print("Waiting for scan… (Ctrl+C to cancel)\n")
+
+    try:
+        await qr.wait()
+    except asyncio.CancelledError:
+        await client.disconnect()
+        return 130
+
+    me = await client.get_me()
+    phone = f"+{me.phone}" if me and me.phone else "—"
+    print(f"\nOK: {me.first_name} ({phone})")
+    print(f"Session: {session}.session")
+    print("Try: tg whoami --yaml")
+    await client.disconnect()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(asyncio.run(main()))
+PY
