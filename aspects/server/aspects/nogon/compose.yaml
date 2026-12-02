@@ -1,0 +1,16 @@
+services:
+  nogon:
+    container_name: nogon
+    image: ghcr.io/asciimoo/nogon:${NOGON_VERSION:?}
+    working_dir: /nogon/data
+    ports:
+      - "127.0.0.1:4433:4433"
+    group_add:
+      - "${HOMELAB_GID:?}"
+    volumes:
+      - ${XDG_DATA_HOME}/nogon:/nogon/data
+    environment:
+      NOGON_DATA_DIR: /nogon/data
+      NOGON__SERVER__ADDRESS: 0.0.0.0:4433
+      NOGON__SERVER__BASE_URL: https://nogon.homelab.xyz
+    restart: unless-stopped

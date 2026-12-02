@@ -12,6 +12,10 @@ budget.homelab.xyz  → 100.121.171.33
 sync.homelab.xyz    → 100.121.171.33
 proxy.homelab.xyz   → 100.121.171.33
 health.homelab.xyz  → 100.121.171.33
+anki.homelab.xyz   → 100.121.171.33
+budget.homelab.xyz → 100.121.171.33
+sync.homelab.xyz   → 100.121.171.33
+nogon.homelab.xyz   → 100.121.171.33
 ```
 
 ## Deploy
@@ -50,7 +54,9 @@ getent hosts anki.homelab.xyz
 getent hosts budget.homelab.xyz
 getent hosts sync.homelab.xyz
 getent hosts health.homelab.xyz
+getent hosts proxy.homelab.xyz
+getent hosts nogon.homelab.xyz
 ```
 
-The last three commands should return the Pi's Tailscale IPv4 address after the
-restricted nameserver is configured.
+Each `getent hosts` command should return the Pi's Tailscale IPv4 address after
+the restricted nameserver is configured.

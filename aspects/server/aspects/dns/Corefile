@@ -7,6 +7,7 @@
 		{{ vars.DNS_SERVER_IP }} proxy.{{ vars.DNS_DOMAIN }}
 		{{ vars.DNS_SERVER_IP }} sync.{{ vars.DNS_DOMAIN }}
 		{{ vars.DNS_SERVER_IP }} health.{{ vars.DNS_DOMAIN }}
+		{{ vars.DNS_SERVER_IP }} nogon.{{ vars.DNS_DOMAIN }}
 		fallthrough
 	}
 

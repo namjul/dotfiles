@@ -1,0 +1,7 @@
+endpoints:
+  - name: nogon
+    group: homelab
+    url: "https://nogon.{{ vars.DNS_DOMAIN }}/health"
+    interval: 60s
+    conditions:
+      - "[STATUS] == 200"

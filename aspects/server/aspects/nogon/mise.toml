@@ -1,0 +1,42 @@
+# Loaded via aspects/server/.mise/conf.d/nogon → this folder (config_root).
+
+[vars]
+NOGON_VERSION = "v0.22.0"
+
+[bootstrap.files."/etc/caddy/conf.d/nogon.caddy"]
+source = "caddyfile"
+template = true
+
+[bootstrap.files."/root/.config/health/config/nogon.yaml"]
+source = "health.yaml"
+template = true
+
+[bootstrap.files."/root/.config/nogon/compose/compose.yaml"]
+source = "compose.yaml"
+
+[bootstrap.directories."/root/.config/nogon/compose"]
+mode = "0755"
+
+[bootstrap.directories."/root/.local/share/nogon"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.files."/root/.config/nogon/compose.env"]
+template = true
+group = "homelab"
+mode = "0640"
+content = """
+XDG_CONFIG_HOME={{ vars.XDG_CONFIG_HOME }}
+XDG_DATA_HOME={{ vars.XDG_DATA_HOME }}
+HOMELAB_GID={{ exec(command='getent group homelab | cut -d: -f3') }}
+NOGON_VERSION={{ vars.NOGON_VERSION }}
+"""
+
+[bootstrap.compose.nogon]
+project_dir = "/root/.config/nogon/compose"
+files = ["compose.yaml"]
+env_files = ["/root/.config/nogon/compose.env"]
+project_name = "nogon"
+state = "running"
+remove_orphans = true
+depends_on = ["service:docker"]
