@@ -405,6 +405,7 @@ binds {
     // ── App launchers ──────────────────────────────────────────────
     Mod+B { spawn "chromium"; }
     Mod+T hotkey-overlay-title="Telegram" { spawn-sh "launch-or-focus Telegram gtk-launch telegram"; }
+    // TODO: Mod+M / launch-or-focus does not reliably open Gmail
     Mod+M hotkey-overlay-title="Gmail" { spawn-sh "launch-or-focus Gmail gtk-launch gmail"; }
     Mod+C hotkey-overlay-title="Calendar" { spawn-sh "launch-or-focus Calendar gtk-launch calendar"; }
     Mod+D hotkey-overlay-title="Devdocs" { spawn-sh "launch-or-focus Devdocs gtk-launch devdocs"; }
