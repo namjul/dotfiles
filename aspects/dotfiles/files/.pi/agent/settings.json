@@ -21,8 +21,7 @@
     "npm:@earendil-works/pi-voice"
   ],
   "skills": [
-    "~/.claude/skills",
-    "~/.codex/skills"
+    "~/.agents/skills"
   ],
   "hideThinkingBlock": true,
   "showCacheMissNotices": false,
