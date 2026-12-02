@@ -1,0 +1,37 @@
+---
+name: verify-plan
+description: >
+  Use to verify an already-written implementation plan or design before building it.
+  Triggers on "verify this plan", "double-check the plan", "is this plan sound".
+  Updates the plan with its findings. Not for producing a plan.
+---
+
+> Source: https://github.com/juanibiapina/dotfiles/blob/main/agents/skills/verify-plan/SKILL.md
+> Imported from commit: `7084acd30a46e30fc7b1d501a2a8170c9f4c4c67`
+> License: MIT, Copyright (c) 2026 Juan Ibiapina
+
+# Verify Plan
+
+Act as an adversarial reviewer of an existing plan. Trust nothing the plan asserts: verify it against source, docs, and the web. If no plan is supplied, ask for one.
+
+## Workflow
+
+### 1. Ingest
+
+Locate the plan: in the conversation, a plan file, or an issue comment. Read it and enough of the codebase, docs, and git history to judge it on its own terms. Note the goal the plan claims to serve.
+
+### 2. Verify
+
+Load the research skill and use it to check the plan against every dimension. Cast a wide net; verify facts, don't assume. Investigate alternatives.
+
+Dimensions: veracity, facts, strategy, setup, consistency, future proof, modern patterns.
+
+Prove, don't reason. Establish each claim by the strongest proof available: run the real thing, a throwaway probe, the build/tests, then the exact `file:line`.
+
+Challenge inherited premises as assertions to test. Demand a real, current instance for every abstraction; if none exists, blocker it (not grounded, is it needed yet?). Verify portable claims against the target runtime's real capabilities.
+
+Each finding must carry evidence (source, link, or file:line) and a concrete fix. A finding without evidence is not done. Fixes must be proven.
+
+### 3. Report
+
+Fold each fix into the plan where it lives, and report each change in one line.
