@@ -3,7 +3,7 @@
   "position": "top",
   "height": 24,
   "spacing": 4,
-  "modules-left": [],
+  "modules-left": ["niri/window"],
   "modules-center": [],
   "modules-right": [
     "battery",
@@ -15,6 +15,10 @@
     "custom/upgrades",
     "clock"
   ],
+  "niri/window": {
+    "format": "{title}",
+    "expand": true
+  },
   "clock": {
     "interval": 5,
     "format": " {:%d %H:%M} ",

@@ -11,6 +11,18 @@ window#waybar {
   color: #bdae93;
 }
 
+#window {
+  padding: 0 6px;
+  margin: 2px 0;
+  background: transparent;
+  color: #bdae93;
+}
+
+#window label {
+  font-size: 16px;
+  color: #bdae93;
+}
+
 #battery,
 #bluetooth,
 #pulseaudio,
