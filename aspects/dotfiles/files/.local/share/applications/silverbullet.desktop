@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=SilverBullet
+Exec=silverbullet %f
+Terminal=false
+Categories=Office;Utility;
+MimeType=text/markdown;

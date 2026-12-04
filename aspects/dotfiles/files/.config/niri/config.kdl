@@ -417,6 +417,7 @@ binds {
     Mod+Y hotkey-overlay-title="YouTube" { spawn-sh "launch-or-focus YouTube gtk-launch youtube"; }
     Mod+Shift+D hotkey-overlay-title="Lazydocker" { spawn-sh "launch-terminal --title=Lazydocker launch-lazydocker"; }
     Mod+Shift+M hotkey-overlay-title="Spotify" { spawn-sh "launch-or-focus Spotify gtk-launch spotify"; }
+    Mod+S hotkey-overlay-title="SilverBullet" { spawn-sh "launch-or-focus SilverBullet gtk-launch silverbullet"; }
 
     // ── Utilities ────────────────────────────────────────────────────
     Mod+Shift+T hotkey-overlay-title="Toggle dark mode" { spawn "darkman" "toggle"; }
