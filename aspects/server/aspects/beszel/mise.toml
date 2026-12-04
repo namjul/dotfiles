@@ -1,0 +1,52 @@
+# Loaded via aspects/server/.mise/conf.d/beszel → this folder (config_root).
+
+[vars]
+BESZEL_VERSION = "0.21.2"
+
+[bootstrap.files."/etc/caddy/conf.d/beszel.caddy"]
+source = "caddyfile"
+template = true
+
+[bootstrap.files."/root/.config/health/config/beszel.yaml"]
+source = "health.yaml"
+template = true
+
+[bootstrap.files."/root/.config/beszel/compose/compose.yaml"]
+source = "compose.yaml"
+
+[bootstrap.directories."/root/.config/beszel/compose"]
+mode = "0755"
+
+[bootstrap.directories."/root/.local/share/beszel"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.directories."/root/.local/share/beszel/data"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.directories."/root/.local/share/beszel/socket"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.files."/root/.config/beszel/compose.env"]
+template = true
+group = "homelab"
+mode = "0640"
+content = """
+XDG_CONFIG_HOME={{ vars.XDG_CONFIG_HOME }}
+XDG_DATA_HOME={{ vars.XDG_DATA_HOME }}
+HOMELAB_GID={{ exec(command='getent group homelab | cut -d: -f3') }}
+BESZEL_VERSION={{ vars.BESZEL_VERSION }}
+BESZEL_APP_URL=https://beszel.{{ vars.DNS_DOMAIN }}
+BESZEL_KEY="{{ exec(command='d=/root/.local/share/beszel/data; k="$d/id_ed25519"; mkdir -p "$d"; [ -f "$k" ] || ssh-keygen -q -t ed25519 -N "" -C "" -f "$k"; ssh-keygen -y -f "$k"') }}"
+"""
+
+[bootstrap.compose.beszel]
+project_dir = "/root/.config/beszel/compose"
+files = ["compose.yaml"]
+env_files = ["/root/.config/beszel/compose.env"]
+project_name = "beszel"
+state = "running"
+remove_orphans = true
+depends_on = ["service:docker"]

@@ -1,0 +1,7 @@
+endpoints:
+  - name: beszel
+    group: homelab
+    url: "https://beszel.{{ vars.DNS_DOMAIN }}/api/health"
+    interval: 60s
+    conditions:
+      - "[STATUS] == 200"

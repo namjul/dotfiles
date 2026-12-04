@@ -1,0 +1,35 @@
+services:
+  beszel:
+    container_name: beszel
+    image: docker.io/henrygd/beszel:${BESZEL_VERSION:?}
+    ports:
+      - "127.0.0.1:8091:8090"
+    group_add:
+      - "${HOMELAB_GID:?}"
+    environment:
+      APP_URL: "${BESZEL_APP_URL:?}"
+    volumes:
+      - ${XDG_DATA_HOME}/beszel/data:/beszel_data
+      - ${XDG_DATA_HOME}/beszel/socket:/beszel_socket
+    healthcheck:
+      test: ["CMD", "/beszel", "health", "--url", "http://localhost:8090"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+  beszel-agent:
+    container_name: beszel-agent
+    image: docker.io/henrygd/beszel-agent:${BESZEL_VERSION:?}
+    network_mode: host
+    depends_on:
+      beszel:
+        condition: service_healthy
+    environment:
+      LISTEN: /beszel_socket/beszel.sock
+      KEY: "${BESZEL_KEY:?}"
+    volumes:
+      - ${XDG_DATA_HOME}/beszel/socket:/beszel_socket
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    restart: unless-stopped
