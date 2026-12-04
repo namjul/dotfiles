@@ -49,15 +49,7 @@ user = "root"
 run = '''
 #!/bin/sh
 set -eu
-export DEBIAN_FRONTEND=noninteractive
-apt-get update -y
-apt-get full-upgrade -y
-apt-get autoremove -y
 echo 'unattended-upgrades unattended-upgrades/enable_auto_updates boolean true' | debconf-set-selections
-if [ -f /var/run/reboot-required ]; then
-  echo 'NOTE: Reboot required after upgrades. Run: mise run reboot-if-required'
-  cat /var/run/reboot-required 2>/dev/null || true
-fi
 usermod -aG homelab root 2>/dev/null || true
 '''
 
@@ -189,12 +181,28 @@ chmod 600 ~/.ssh/id_ed25519_personal-server ~/.ssh/id_ed25519_personal-server.pu
 """
 
 [tasks.converge]
-description = 'Full bootstrap remote homelab (packages, sshd, firewall, apps, final-hook)'
+description = 'Converge homelab via bootstrap remote (packages, sshd, firewall, apps, final-hook)'
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
 cd "${MISE_CONFIG_ROOT}"
-mise bootstrap remote homelab --yes --update -q
+mise bootstrap remote homelab --yes -q
+"""
+
+[tasks."os:upgrade"]
+description = 'Run apt full-upgrade and autoremove on SERVER'
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+ssh root@$SERVER 'set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+apt-get full-upgrade -y
+apt-get autoremove -y
+if [ -f /var/run/reboot-required ]; then
+  echo "NOTE: Reboot required after upgrades. Run: mise run reboot-if-required"
+  cat /var/run/reboot-required 2>/dev/null || true
+fi'
 """
 
 [tasks."reboot-if-required"]

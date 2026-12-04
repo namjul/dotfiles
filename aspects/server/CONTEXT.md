@@ -30,14 +30,21 @@ Set `SERVER` per host. Flash / first boot stays manual (`config/user-data.yaml`)
 | Task | When |
 |------|------|
 | `local:prepare` | Laptop: sops SSH keys + ssh client snippet (once; before first SSH) |
-| `converge` / `default` | Full `bootstrap remote homelab` — sole deploy entrypoint |
+| `converge` / `default` | Full `bootstrap remote homelab` — sole deploy entrypoint (no OS `full-upgrade`) |
+| `os:upgrade` | SSH: `apt-get update`, `full-upgrade`, `autoremove`, and reboot notice |
 | `reboot-if-required` | SSH: reboot if `/var/run/reboot-required` |
 | `tailscale:join` | Laptop: one-time auth key → Pi `tailscale up` |
 | `tailscale:status` | SSH: `tailscale status` + tailnet IPv4 |
 | `caddy:root-ca` | `scp` internal CA from `$XDG_DATA_HOME/caddy/pki/…` on SERVER; `--trust` for local p11-kit |
 | `health` | Laptop: query `https://health.homelab.xyz/api/v1/endpoints/statuses` (Tailscale DNS, TLS, Caddy, Gatus) |
 
-New host: `mise run local:prepare`, then `mise run converge`. Day-2: `mise run converge`.
+New host (Day 1): `mise run local:prepare`, `mise run converge`, `mise run tailscale:join`. Ongoing (Day 2): `mise run converge` for config/app deploys, `mise run os:upgrade` (+ `mise run reboot-if-required`) for OS updates.
+
+## Glossary
+
+- **Day 0:** Pre-launch preparation — hardware, OS image flashing, and cloud-init (`config/user-data.yaml`).
+- **Day 1:** First-time provisioning of a new host — SSH keys (`local:prepare`), initial `converge`, and joining Tailscale (`tailscale:join`).
+- **Day 2:** Ongoing operations after launch — config/aspect deploys (`converge`), OS package upgrades (`os:upgrade`, `reboot-if-required`), and monitoring (`health`).
 
 ### XDG base directories
 
