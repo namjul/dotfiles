@@ -1,0 +1,42 @@
+# Loaded via aspects/server/.mise/conf.d/silverbullet → this folder (config_root).
+
+[vars]
+SILVERBULLET_VERSION = "3.0.1-slim"
+
+[bootstrap.files."/etc/caddy/conf.d/silverbullet.caddy"]
+source = "caddyfile"
+template = true
+
+[bootstrap.files."/root/.config/health/config/silverbullet.yaml"]
+source = "health.yaml"
+template = true
+
+[bootstrap.files."/root/.config/silverbullet/compose/compose.yaml"]
+source = "compose.yaml"
+
+[bootstrap.directories."/root/.config/silverbullet/compose"]
+mode = "0755"
+
+[bootstrap.directories."/root/.local/share/silverbullet"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.files."/root/.config/silverbullet/compose.env"]
+template = true
+group = "homelab"
+mode = "0640"
+content = """
+XDG_CONFIG_HOME={{ vars.XDG_CONFIG_HOME }}
+XDG_DATA_HOME={{ vars.XDG_DATA_HOME }}
+HOMELAB_GID={{ exec(command='getent group homelab | cut -d: -f3') }}
+SILVERBULLET_VERSION={{ vars.SILVERBULLET_VERSION }}
+"""
+
+[bootstrap.compose.silverbullet]
+project_dir = "/root/.config/silverbullet/compose"
+files = ["compose.yaml"]
+env_files = ["/root/.config/silverbullet/compose.env"]
+project_name = "silverbullet"
+state = "running"
+remove_orphans = true
+depends_on = ["service:docker"]

@@ -1,0 +1,14 @@
+services:
+  silverbullet:
+    container_name: silverbullet
+    image: ghcr.io/silverbulletmd/silverbullet:${SILVERBULLET_VERSION:?}
+    ports:
+      - "127.0.0.1:3000:3000"
+    group_add:
+      - "${HOMELAB_GID:?}"
+    volumes:
+      - ${XDG_DATA_HOME}/silverbullet:/data
+    environment:
+      PUID: "1000"
+      PGID: "${HOMELAB_GID:?}"
+    restart: unless-stopped

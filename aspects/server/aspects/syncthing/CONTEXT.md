@@ -1,6 +1,6 @@
 # Syncthing Hub (homelab)
 
-Runs the official `syncthing/syncthing:2.1.6` image in Docker Compose. The Syncthing configuration is stored at `$XDG_CONFIG_HOME/syncthing` and synced file data is stored at `$XDG_DATA_HOME/syncthing`. Caddy serves the GUI at `https://sync.homelab.xyz/`.
+Runs the official `syncthing/syncthing:2.1.6` image in Docker Compose. The Syncthing configuration is stored at `$XDG_CONFIG_HOME/syncthing`, synced file data is stored at `$XDG_DATA_HOME/syncthing`, and `$XDG_DATA_HOME/silverbullet` is bind-mounted at `/var/syncthing/silverbullet` so Syncthing can sync SilverBullet space folders without moving them out of SilverBullet. Caddy serves the GUI at `https://sync.homelab.xyz/`.
 
 ## Network policy
 

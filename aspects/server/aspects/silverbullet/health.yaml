@@ -1,0 +1,7 @@
+endpoints:
+  - name: silverbullet
+    group: homelab
+    url: "https://silverbullet.{{ vars.DNS_DOMAIN }}/"
+    interval: 60s
+    conditions:
+      - "[STATUS] == 200"

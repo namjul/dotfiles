@@ -15,7 +15,8 @@ health.homelab.xyz  → 100.121.171.33
 anki.homelab.xyz   → 100.121.171.33
 budget.homelab.xyz → 100.121.171.33
 sync.homelab.xyz   → 100.121.171.33
-nogon.homelab.xyz   → 100.121.171.33
+nogon.homelab.xyz        → 100.121.171.33
+silverbullet.homelab.xyz → 100.121.171.33
 ```
 
 ## Deploy
@@ -56,6 +57,7 @@ getent hosts sync.homelab.xyz
 getent hosts health.homelab.xyz
 getent hosts proxy.homelab.xyz
 getent hosts nogon.homelab.xyz
+getent hosts silverbullet.homelab.xyz
 ```
 
 Each `getent hosts` command should return the Pi's Tailscale IPv4 address after

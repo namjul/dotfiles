@@ -19,6 +19,7 @@ services:
     volumes:
       - ${XDG_CONFIG_HOME}/syncthing:/var/syncthing/config
       - ${XDG_DATA_HOME}/syncthing:/var/syncthing
+      - ${XDG_DATA_HOME}/silverbullet:/var/syncthing/silverbullet
       - ./entrypoint.sh:/usr/local/bin/syncthing-entrypoint.sh:ro
     ports:
       - "127.0.0.1:8384:8384"

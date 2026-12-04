@@ -1,0 +1,18 @@
+# SilverBullet (homelab)
+
+Runs [SilverBullet](https://docs.silverbullet.md/Administration/Server) in Docker. Host data: **`$XDG_DATA_HOME/silverbullet`** (mounted at `/data`). Caddy serves it at **`https://silverbullet.homelab.xyz/`** and binds that site to `DNS_SERVER_IP`. The app listens on `127.0.0.1:3000`.
+
+Gatus probes **`https://silverbullet.homelab.xyz/`** via the drop-in at `$XDG_CONFIG_HOME/health/config/silverbullet.yaml` (source `health.yaml` in this aspect), following the redirect to `/.dashboard`.
+
+## Deploy
+
+```bash
+cd aspects/server
+mise run converge
+```
+
+The image version is pinned in `mise.toml` (`SILVERBULLET_VERSION`). It starts on the `-slim` variant (no bundled Chromium / Runtime API); drop `-slim` and re-converge if the Runtime API or `sb` CLI is needed later.
+
+The container runs with `PUID=1000` and `PGID=HOMELAB_GID` so the server process reads and writes the `homelab`-group host data directory (`2770`). On first visit to `https://silverbullet.homelab.xyz/`, SilverBullet launches its Setup Wizard to create the administrator account and initial space; no credentials are configured in this repository.
+
+The internal Caddy CA must be trusted on the client, as described in `../caddy/CONTEXT.md`.
