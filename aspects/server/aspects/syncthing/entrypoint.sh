@@ -52,12 +52,23 @@ apply_policy() {
   # Decline anonymous usage reporting so the GUI does not ask on first login.
   run_cli config options uraccepted set -- -1
 
-  current_addresses=$(run_cli config options raw-listen-addresses list)
+  current_keys=$(run_cli config options raw-listen-addresses list)
+  current_addresses=""
+  for key in $current_keys; do
+    addr=$(run_cli config options raw-listen-addresses "$key" get)
+    if [ -z "$current_addresses" ]; then
+      current_addresses=$addr
+    else
+      current_addresses=$(printf '%s\n%s' "$current_addresses" "$addr")
+    fi
+  done
   desired_addresses=$(printf '%s\n%s' tcp://0.0.0.0:22000 quic://0.0.0.0:22000)
 
   if [ "$current_addresses" != "$desired_addresses" ]; then
-    for address in $current_addresses; do
-      run_cli config options raw-listen-addresses "$address" delete
+    while :; do
+      first_key=$(run_cli config options raw-listen-addresses list | head -n 1)
+      [ -n "$first_key" ] || break
+      run_cli config options raw-listen-addresses "$first_key" delete
     done
 
     # Offer both supported direct sync transports on the host-published port.
