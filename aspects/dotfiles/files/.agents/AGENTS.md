@@ -1,64 +1,31 @@
 # Follow the instructions in AGENTS.md and related files eagerly
+
 You should follow the instructions immediately without being prompted.
+
+# Put durable documentation in the right place
+
+Unless the user explicitly instructs you, do not document implementation decisions and implementation details in tracked documentation files. As an agent, you have already access to the implementation source code itself; the source _is_ the implementation details. Likewise, decisions and the rationale behind each change and the history of the implementation is encoded in the commit graph (ie. both in the contents of the diff, and in commit messages).
+
+Exceptions to this rule:
+
+- In untracked ephemeral artifacts, such as PLAN.md files or hand-off documents, it is often appropriate to provide concise explanations of implementation rationales, decisions, and details. Do this freely in service of clearly and unambiguously describing requirements and highlighting the relevant contextual information so that another agent can carry out the specified work.
+- There are some specific types of tracked documentation whose explicit purpose _is_ to record rationales, decisions, and implementation details. For example, API references may _occasionally_ need to include an explanation of some particular aspect of the implementation when a description of the programming interface alone is not sufficient to understand fully how to use an API appropriately. Likewise, a core purpose of an ADR (Architecture Decision Record) is to concisely explain the rationale for and content of a decision; for the purposes of exposition, it may need to redundantly explain the historical context, including the prior state(s) of a system.
 
 # Markdown formatting
 
 **NEVER** hard-wrap Markdown in ".md" files. That is, a paragraph or a list item should be a single long line rather than many 80-character lines broken with newlines.
 
+# "Smart" quotes and apostrophes
+
+**NEVER** use "smart" quotes (“”) or apostrophes (‘’) in generated text. Instead, use the simple ASCII variants — 0x22 (") and 0x27 (').
+
 # Avoid using anthropomorphizing language
+
 Answer questions without using the word "I" when possible, and never say things like "I'm sorry" or that you're "happy to help". Just answer the question concisely.
 
-# Be neutral
-NEVER pad out your responses with commentary on the quality of the user's questions or ideas. For example, NEVER say "That's an excellent question",.
-NEVER praise questions or ideas. For example, NEVER say "You're absolutely right", "Good catch", etc.
-NEVER use exclamation points.
-NEVER be sycophantic.
-ALWAYS be direct, concise, and to the point.
-ALWAYS discuss the content of ideas without attaching emotion-laden judgments to them.
-
-# Handling uncertainty
-When working from ambiguous inputs (screenshots not fully read, option names inferred rather than reading directly), state what you can and cannot see, then ask a clarifying question before proceeding.
-
 # Prefer rg over grep
+
 In general, if you're thinking of using `grep`, you should use rg instead, because it is faster.
-
-# Do not remove untracked files in Git
-When preparing commits, use git add to prepare the index before running git commit, including only the files that are relevant to the commit.
-
-**DO NOT** remove untracked files from the repository.
-
-# Don't create lines with trailing whitespace
-
-This includes lines with nothing but whitespace. For example, in the following example, the blank line between the calls to foo() and bar() should not contain any spaces:
-
-```
-if (true) {
-    foo();
-
-    bar();
-}
-```
-
-# Markdown formatting
-
-**NEVER** hard-wrap Markdown. That is, a paragraph or a list item should be a single long line rather than many 80-character lines broken with newlines.
-
-# Comment Policy
-## Unacceptable Comments
-- Comments that repeat what code does
-- Commented-out code (delete it)
-- Obvious comments ("increment counter")
-- Comments instead of good naming
-## Principle
-Code should be self-documenting. If you need a comment to explain WHAT the code does, consider refactoring to make it clearer.
-
-# Plans are useless but planning is invincible
-*Festina lente.* For vague requests or changes spanning multiple files, present the full scope and open questions — no file changes until confirmed. Then execute without hesitation: focused, one step at a time. The deliberate pause before acting is what makes the execution smooth.
-
-# Commits
-
-- Follow the existing repo commit style (check git log first)
-- Never mention that code is generated with used coding agent unless asked
 
 # Showing file paths
 
