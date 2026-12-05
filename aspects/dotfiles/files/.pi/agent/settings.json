@@ -8,16 +8,12 @@
     "+codemode"
   ],
   "defaultThinkingLevel": "high",
-  "defaultProvider": "cursor",
-  "defaultModel": "composer-2-5",
+  "defaultProvider": "openrouter",
+  "defaultModel": "deepseek/deepseek-v4.1-flash-1017",
   "enabledModels": [
-    "openrouter/deepseek/deepseek-v4.1-flash-1017",
-    "cursor/grok-4.7@256k",
-    "cursor/composer-2-5",
-    "cursor/gpt-5.6-luna@272k"
+    "openrouter/deepseek/deepseek-v4.1-flash-1017"
   ],
   "packages": [
-    "npm:pi-cursor-sdk",
     "npm:@earendil-works/pi-voice"
   ],
   "skills": [
@@ -28,8 +24,5 @@
   "compaction": {
     "reserveTokens": 54400
   },
-  "lastChangelogVersion": "1.6.0",
-  "extensionChangelogVersions": {
-    "{\"source\":\"npm:pi-cursor-sdk\",\"scope\":\"user\"}": "0.5.32"
-  }
+  "lastChangelogVersion": "1.6.0"
 }
