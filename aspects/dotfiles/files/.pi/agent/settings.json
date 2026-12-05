@@ -1,6 +1,6 @@
 {
   "theme": "gruvbox-light-soft/gruvbox-dark-soft",
-  "tuiMode": "fullscreen",
+  "tuiMode": "regular",
   "terminal": {
     "hyperlinks": true
   },
