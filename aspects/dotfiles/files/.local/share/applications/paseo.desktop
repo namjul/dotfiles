@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Paseo
+Comment=Manage coding agents, terminals, and workspaces
+Exec=paseo %U
+Terminal=false
+Categories=Development;
+StartupWMClass=Paseo
+MimeType=x-scheme-handler/paseo;

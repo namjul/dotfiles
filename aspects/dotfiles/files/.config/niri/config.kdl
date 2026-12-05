@@ -411,7 +411,7 @@ binds {
     Mod+D hotkey-overlay-title="Devdocs" { spawn-sh "launch-or-focus Devdocs gtk-launch devdocs"; }
     Mod+V hotkey-overlay-title="Btop" { spawn-sh "launch-or-focus btop launch-terminal --title=Btop btop"; }
     Mod+N hotkey-overlay-title="Neovim" { spawn-sh "launch-terminal --title=Neovim nvim"; }
-    Mod+A hotkey-overlay-title="ChatGPT" { spawn-sh "gtk-launch chatgpt"; }
+    Mod+A hotkey-overlay-title="Paseo" { spawn-sh "launch-or-focus Paseo gtk-launch paseo"; }
     Mod+Shift+A hotkey-overlay-title="Claude" { spawn-sh "gtk-launch claude"; }
     Mod+Ctrl+A hotkey-overlay-title="Deepseek" { spawn-sh "gtk-launch deepseek"; }
     Mod+Y hotkey-overlay-title="YouTube" { spawn-sh "launch-or-focus YouTube gtk-launch youtube"; }
