@@ -59,3 +59,7 @@ Code should be self-documenting. If you need a comment to explain WHAT the code 
 
 - Follow the existing repo commit style (check git log first)
 - Never mention that code is generated with used coding agent unless asked
+
+# Showing file paths
+
+Render file paths as Markdown links so pi emits OSC 8 hyperlinks: `[foo.c:42](file:///abs/path/foo.c#42)`. The fragment is a bare line number, optionally `#42:7` for a column. Link only paths you resolve to an existing absolute path.

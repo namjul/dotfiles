@@ -12,3 +12,6 @@
 --colors=match:fg:black
 --colors=match:bg:yellow
 --colors=match:style:nobold
+
+# Make paths clickable in foot (and any OSC-8 terminal); nvim-open parses #LINE[:COL].
+--hyperlink-format=kitty

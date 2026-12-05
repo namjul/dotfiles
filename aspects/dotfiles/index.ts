@@ -110,6 +110,7 @@ variables(({ identity }) => ({
     ".local/bin/share-menu",
     ".local/bin/launch-webapp",
     ".local/bin/webapp-handler-gmail",
+    ".local/bin/nvim-open",
     ".config/ghostty",
     ".config/imv",
     ".config/mpv",
