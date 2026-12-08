@@ -32,16 +32,16 @@ video/x-theora+ogg=mpv.desktop
 application/ogg=mpv.desktop
 
 # default browser
-x-scheme-handler/http=chromium_chromium.desktop
-x-scheme-handler/https=chromium_chromium.desktop
-x-scheme-handler/about=chromium_chromium.desktop
-x-scheme-handler/unknown=chromium_chromium.desktop
+x-scheme-handler/http=chromium.desktop
+x-scheme-handler/https=chromium.desktop
+x-scheme-handler/about=chromium.desktop
+x-scheme-handler/unknown=chromium.desktop
 x-scheme-handler/mailto=gmail.desktop
 
 # files
 text/plain=nvim.desktop
 application/json=nvim.desktop
-text/html=chromium_chromium.desktop
+text/html=chromium.desktop
 
 # LibreOffice (official .desktop ids from libreoffice-fresh)
 application/vnd.oasis.opendocument.spreadsheet=libreoffice-calc.desktop
