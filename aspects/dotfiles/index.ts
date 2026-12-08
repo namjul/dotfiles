@@ -170,7 +170,6 @@ variables(({ identity }) => ({
     ".agents/skills/engineering/investigate",
     ".agents/skills/engineering/minimal-step-pair-programming",
     ".agents/skills/engineering/neovim",
-    ".agents/skills/engineering/openspec-generate-tutorial",
     ".agents/skills/engineering/plan",
     ".agents/skills/engineering/verify-plan",
     ".agents/skills/engineering/ponytail",
