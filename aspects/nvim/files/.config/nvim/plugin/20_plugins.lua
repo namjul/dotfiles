@@ -498,7 +498,7 @@ later(function()
   require('wincent.shannon').setup({
     keymaps = true,
     prefix = '<Localleader>s',
-    agents = { 'pi', 'claude' },
+    agents = { 'pi', 'agy' },
   })
 end)
 

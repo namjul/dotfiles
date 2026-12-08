@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# nvim-open <url>: open a file:// URL (optionally suffixed #LINE[:COL]) in the
-# nvim of a neighbouring tmux pane; any other URL is handed to xdg-open.
+# nvim-open <url>: open a file:// URL (optionally suffixed #LINE[:COL]) in a
+# registered interactive nvim (preferring a neighbouring tmux pane); any other
+# URL is handed to xdg-open.
 
 set -u
 
 log_dir="${XDG_STATE_HOME:-$HOME/.local/state}/nvim-open"
+registry_dir="${XDG_RUNTIME_DIR:-/tmp}/nvim-instances"
 mkdir -p "$log_dir"
 log() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*" >>"$log_dir/log"; }
 
@@ -23,7 +25,7 @@ url_line=1
 url_col=1
 
 percent_decode() {
-  local rest="$1" out='' hex
+  local rest="$1" out='' hex ch
   while true; do
     case "$rest" in
       *%*)
@@ -33,7 +35,8 @@ percent_decode() {
         case "$hex" in
           [0-9A-Fa-f][0-9A-Fa-f])
             rest="${rest:2}"
-            out+=$(printf '%b' "\\x$hex")
+            printf -v ch '%b' "\\x$hex"
+            out+="$ch"
             ;;
           *)
             out+='%'
@@ -67,7 +70,7 @@ parse_url() {
   tail=''
   case "$rest" in
     *'#'*)
-      tail="${rest#*#}"
+      tail="${rest##*#}"
       line="${tail%%:*}"
       col=''
       case "$tail" in
@@ -75,7 +78,7 @@ parse_url() {
       esac
       # A non-numeric suffix is part of the filename, not a fragment.
       if [ -n "$line" ] && [ -z "${line//[0-9]/}" ] && [ -z "${col//[0-9]/}" ]; then
-        rest="${rest%%#*}"
+        rest="${rest%#*}"
       else
         tail=''
       fi
@@ -100,176 +103,90 @@ probe() {
   timeout 0.2 nvim --server "$1" --remote-expr '1+1' >/dev/null 2>&1
 }
 
-# /proc is authoritative and survives process namespaces where `ps -p` cannot
-# even look itself up; ps is the fallback for platforms without /proc.
-proc_args() {
-  if [ -r "/proc/$1/cmdline" ]; then
-    tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null
-  else
-    ps -p "$1" -o args= 2>/dev/null
-  fi
-}
-
-proc_ppid() {
-  local key value
-  if [ -r "/proc/$1/status" ]; then
-    while read -r key value; do
-      if [ "$key" = 'PPid:' ]; then
-        printf '%s\n' "$value"
-        return 0
-      fi
-    done <"/proc/$1/status"
-    return 1
-  fi
-  ps -p "$1" -o ppid= 2>/dev/null | tr -d ' '
-}
-
-# An nvim started with --embed is a socket server, not an editor. Every editor
-# forks one, and pi also starts its own embedded editors, which are not click
-# targets.
-is_embedded() {
-  case "$(proc_args "$1")" in
-    *--embed*) return 0 ;;
-  esac
-  return 1
-}
-
-is_nvim() {
-  case "$(proc_args "$1")" in
-    *nvim*) return 0 ;;
-  esac
-  return 1
-}
-
-# The editor behind a socket: the owner itself when it is not embedded,
-# otherwise its parent — but only when that parent is an editor.
-socket_editor_pid() {
-  local parent
-  if ! is_embedded "$1"; then
-    printf '%s\n' "$1"
-    return 0
-  fi
-  parent=$(proc_ppid "$1") || return 1
-  if is_nvim "$parent" && ! is_embedded "$parent"; then
-    printf '%s\n' "$parent"
-    return 0
-  fi
-  return 1
-}
-
-# nvim names its socket after the server child, which can outlive its owner.
-socket_for_pid() {
-  local pid="$1" base sock
-  for base in "${XDG_RUNTIME_DIR:-}" "${TMPDIR:-}" /tmp; do
-    [ -n "$base" ] || continue
-    for sock in "$base/nvim.$pid.0" "$base"/nvim."${USER:-}"/*/nvim."$pid".0; do
-      if [ -S "$sock" ]; then
-        printf '%s\n' "$sock"
-        return 0
-      fi
-    done
-  done
-  return 1
-}
-
-socket_for_nvim() {
-  local pid="$1" child sock
-  if sock=$(socket_for_pid "$pid") && probe "$sock"; then
+live_socket() {
+  local entry="$1" sock="$2"
+  if [ -n "$sock" ] && [ -S "$sock" ] && probe "$sock"; then
     printf '%s\n' "$sock"
     return 0
   fi
-  for child in $(pgrep -P "$pid" 2>/dev/null); do
-    if sock=$(socket_for_pid "$child") && probe "$sock"; then
-      printf '%s\n' "$sock"
-      return 0
-    fi
+  rm -f "$entry"
+  return 1
+}
+
+socket_for_pane() {
+  local want_pane="$1" entry sock pane
+  for entry in "$registry_dir"/*; do
+    [ -f "$entry" ] || continue
+    sock=''
+    pane=''
+    {
+      IFS= read -r sock
+      IFS= read -r pane
+    } <"$entry"
+    [ "$pane" = "$want_pane" ] || continue
+    live_socket "$entry" "$sock" && return 0
   done
   return 1
 }
 
-descends_from() {
-  local pid="$1" i ppid
-  for ((i = 0; i < 10; i++)); do
-    ppid=$(proc_ppid "$pid") || return 1
-    [ -n "$ppid" ] || return 1
-    [ "$ppid" = "$2" ] && return 0
-    pid="$ppid"
-  done
-  return 1
-}
-
-nvim_pid_in_pane() {
-  local pid
-  for pid in $(pgrep -x nvim 2>/dev/null); do
-    is_embedded "$pid" && continue
-    if [ "$pid" = "$1" ] || descends_from "$pid" "$1"; then
-      printf '%s\n' "$pid"
-      return 0
-    fi
-  done
-  return 1
-}
-
-# Nearest pane in the source window that hosts an nvim, skipping the pane the
-# click came from. Distance is Manhattan, in cells, so a pane in the same
-# column but a different row ranks behind the adjacent one.
+# Nearest pane in the source window that hosts a registered nvim, skipping the
+# pane the click came from. Distance is Manhattan, in cells, so a pane in the
+# same column but a different row ranks behind the adjacent one.
 sibling_socket() {
   local src_pane="${TMUX_PANE:-}" src_window src_left src_top rows row
-  local pane_id pane_pid pane_left pane_top pid sock
+  local pane_id pane_left pane_top sock
   # foot's launch env carries no TMUX_PANE, so fall back to the pane the
   # attached client is looking at.
   [ -n "$src_pane" ] || src_pane=$(tmux display-message -p '#{pane_id}' 2>/dev/null)
   [ -n "$src_pane" ] || return 1
-  src_window=$(tmux display-message -p -t "$src_pane" '#{window_id}' 2>/dev/null) || return 1
-  src_left=$(tmux display-message -p -t "$src_pane" '#{pane_left}' 2>/dev/null) || return 1
-  src_top=$(tmux display-message -p -t "$src_pane" '#{pane_top}' 2>/dev/null) || return 1
+  read -r src_window src_left src_top < <(
+    tmux display-message -p -t "$src_pane" '#{window_id} #{pane_left} #{pane_top}' 2>/dev/null
+  ) || return 1
+  [ -n "${src_window:-}" ] || return 1
   rows=$(tmux list-panes -t "$src_window" -F \
-    '#{pane_id} #{pane_pid} #{pane_left} #{pane_top}' 2>/dev/null) || return 1
+    '#{pane_id} #{pane_left} #{pane_top}' 2>/dev/null) || return 1
   while read -r row; do
     [ -n "$row" ] || continue
-    read -r pane_id pane_pid pane_left pane_top <<<"$row"
-    pid=$(nvim_pid_in_pane "$pane_pid") || continue
-    sock=$(socket_for_nvim "$pid") || continue
+    read -r pane_id pane_left pane_top <<<"$row"
+    sock=$(socket_for_pane "$pane_id") || continue
     printf '%s\n' "$sock"
     return 0
   done < <(printf '%s\n' "$rows" | awk -v src_left="$src_left" -v src_top="$src_top" \
     -v src_pane="$src_pane" '
     $1 != src_pane {
-      dx = $3 - src_left
-      dy = $4 - src_top
+      dx = $2 - src_left
+      dy = $3 - src_top
       if (dx < 0) dx = -dx
       if (dy < 0) dy = -dy
-      print dx + dy, $4, $3, $0
+      print dx + dy, $3, $2, $0
     }
   ' | sort -n -k1,1 -k2,2 -k3,3 | cut -d' ' -f4-)
   return 1
 }
 
 global_socket() {
-  local sock pid
-  for sock in $(ls -t "${XDG_RUNTIME_DIR:-/tmp}"/nvim.*.0 2>/dev/null); do
-    [ -S "$sock" ] || continue
-    pid="${sock##*/nvim.}"
-    pid="${pid%.0}"
-    socket_editor_pid "$pid" >/dev/null || continue
-    probe "$sock" || continue
-    printf '%s\n' "$sock"
-    return 0
-  done
+  local entry sock
+  while IFS= read -r entry; do
+    [ -f "$entry" ] || continue
+    sock=''
+    IFS= read -r sock <"$entry"
+    live_socket "$entry" "$sock" && return 0
+  done < <(stat -c '%.Y %n' "$registry_dir"/* 2>/dev/null | sort -rn | cut -d' ' -f2-)
   return 1
 }
 
 dispatch() {
-  local expr
-  expr="luaeval(\"(function() vim.api.nvim_cmd({cmd='edit', args={[==[$url_path]==]}}, {}) vim.api.nvim_win_set_cursor(0, {$url_line, $((url_col - 1))}) end)()\")"
-  timeout 2 nvim --server "$1" --remote-expr "$expr" >/dev/null 2>&1
+  local b64
+  b64=$(printf '%s' "$url_path" | base64 | tr -d '\n')
+  timeout 2 nvim --server "$1" --remote-expr \
+    "v:lua.require('namjul.remote').open_b64('$b64',$url_line,$url_col)" >/dev/null 2>&1
 }
 
 fallback() {
   command -v xdg-terminal-exec >/dev/null 2>&1 ||
     fail "no nvim target, and xdg-terminal-exec is not installed"
   log "opening a new terminal for $url_path"
-  xdg-terminal-exec nvim "+$url_line" "$url_path"
+  exec xdg-terminal-exec nvim "+call cursor($url_line,$url_col)" "$url_path"
 }
 
 main() {

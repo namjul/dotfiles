@@ -112,6 +112,21 @@ vim.api.nvim_create_autocmd('FileType', {
   end,
 })
 
+vim.api.nvim_create_augroup('NamjulRemote', { clear = true })
+vim.api.nvim_create_autocmd('UIEnter', {
+  once = true,
+  callback = function() require('namjul.remote').register() end,
+  group = 'NamjulRemote',
+})
+vim.api.nvim_create_autocmd('FocusGained', {
+  callback = function() require('namjul.remote').touch() end,
+  group = 'NamjulRemote',
+})
+vim.api.nvim_create_autocmd('VimLeavePre', {
+  callback = function() require('namjul.remote').unregister() end,
+  group = 'NamjulRemote',
+})
+
 -- Helper ===
 
 function H.skeleton(path) vim.cmd('0r ' .. path) end

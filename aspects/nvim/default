@@ -71,7 +71,7 @@ if (!(await extractedMatchesPin())) {
 
 // create symlinks
 {
-  const files = await variable.paths("files");
+  const files = variable.paths("files");
 
   for (const src of files) {
     await file({
