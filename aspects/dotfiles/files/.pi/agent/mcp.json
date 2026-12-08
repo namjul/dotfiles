@@ -16,11 +16,13 @@
     },
     "daisyui-github": {
       "url": "https://gitmcp.io/saadeghi/daisyui",
-      "exposure": "codemode"
+      "exposure": "codemode",
+      "enabled": false
     },
     "silverbullet": {
       "url": "https://silverbullet.homelab.xyz/.mcp",
-      "exposure": "codemode"
+      "exposure": "codemode",
+      "enabled": false
     }
   }
 }
