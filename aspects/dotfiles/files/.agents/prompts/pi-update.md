@@ -9,7 +9,7 @@ argument-hint: "[instructions]"
 
 # Update pi
 
-You are helping the user understand what upgrading pi (`@earendil-works/pi-coding-agent`) will entail: what version they are on, what version is available, what breaking changes are in between, and whether any of their locally installed extensions, skills, or prompt templates will need adjustment to remain compatible. Then offer to run the upgrade for them and, if they accept, run it.
+You are helping the user understand what upgrading pi (`@earendil-works/pi-coding-agent`) will entail: what version they are on, what version is available, what breaking changes are in between, and whether any of their locally installed extensions, skills, or prompt templates will need adjustment to remain compatible. Then offer to run the upgrade for them and, if they accept, run it. This runtime keeps OSC 133 prompt markers in regular TUI mode through a hand patch to the installed bundle, which every install overwrites, so re-applying it is part of the upgrade.
 
 User request: $ARGUMENTS
 
@@ -22,6 +22,17 @@ Try these in order until one yields a version string:
 3. Read `package.json` under `$(npm root -g)/@earendil-works/pi-coding-agent/`.
 
 Record this as `CURRENT`.
+
+## Step 1b: Detect the local OSC 133 bundle patch
+
+Regular mode has stripped OSC 133 prompt markers since pi 1.5.0, which costs tmux `copy-mode` prompt navigation. The installed bundle is hand-patched so it does not strip them, and every install restores the strip.
+
+```bash
+CHUNKS=$(npm root -g)/@earendil-works/pi-coding-agent/dist/bundle/chunks
+rg -l 'this\.render\(width\)\.map\(line=>line\.replace\(OSC133_ZONE_PREFIX3,""\)\)' "$CHUNKS" || true
+```
+
+Record `PATCH_STATE`: **unpatched** if one chunk matches the strip call; **patched** if nothing matches but `rg -l 'OSC133_ZONE_PREFIX3' "$CHUNKS"` does, since only the call was removed; **needs re-derivation** if neither matches, in which case diff the installed package against a pristine tarball of `CURRENT` instead of guessing. Locate the site by pattern, never by chunk filename: the name changes every release.
 
 ## Step 2: Determine the latest released version and detect any install cooldown
 
@@ -159,7 +170,8 @@ Structure the report as:
 2. **Breaking changes**: bullet list, most impactful first.
 3. **Other notable changes**: features, fixes, deprecations.
 4. **Impact on your extensions, skills, and prompt templates**: the per-item verdicts from Step 5.
-5. **Recommended action**: if nothing needs updating, offer the upgrade command. If updates are needed, list them and ask the user whether to apply the fixes now before running the upgrade, or to proceed without them.
+5. **Local OSC 133 bundle patch**: `PATCH_STATE` from Step 1b, plus that Step 7b re-applies it. `needs re-derivation` is a blocker.
+6. **Recommended action**: if nothing needs updating, offer the upgrade command. If updates are needed, list them and ask the user whether to apply the fixes now before running the upgrade, or to proceed without them.
 
 The upgrade command is:
 
@@ -179,7 +191,8 @@ Open the report with a short **Cooldown notice** stating the configured `min-rel
 2. Breaking changes in the span, or none.
 3. Other notable changes in the span.
 4. Impact on extensions, skills, and prompt templates restricted to changes in the span.
-5. Command: if `COOLDOWN_LATEST > CURRENT`, `npm install -g @earendil-works/pi-coding-agent`; if `COOLDOWN_LATEST == CURRENT`, say this is a no-op under the current cooldown and omit the command; if `COOLDOWN_LATEST < CURRENT`, lead with a prominent warning that running the plain command will downgrade the user from `CURRENT` to `COOLDOWN_LATEST`, may break already-working extensions whose transitive deps came from the newer pi, and recommend against running it. Either suggest pinning with `npm install -g @earendil-works/pi-coding-agent@<CURRENT>` to stay put, or skipping Block 1 entirely and going straight to Block 2.
+5. Local OSC 133 bundle patch: `PATCH_STATE`; Step 7b re-applies it. Omit for a no-op block.
+6. Command: if `COOLDOWN_LATEST > CURRENT`, `npm install -g @earendil-works/pi-coding-agent`; if `COOLDOWN_LATEST == CURRENT`, say this is a no-op under the current cooldown and omit the command; if `COOLDOWN_LATEST < CURRENT`, lead with a prominent warning that running the plain command will downgrade the user from `CURRENT` to `COOLDOWN_LATEST`, may break already-working extensions whose transitive deps came from the newer pi, and recommend against running it. Either suggest pinning with `npm install -g @earendil-works/pi-coding-agent@<CURRENT>` to stay put, or skipping Block 1 entirely and going straight to Block 2.
 
 **Block 2: override the cooldown, `CURRENT` to `LATEST`**
 
@@ -187,7 +200,8 @@ Open the report with a short **Cooldown notice** stating the configured `min-rel
 2. Breaking changes in the span, or none.
 3. Other notable changes in the span.
 4. Impact on extensions, skills, and prompt templates across the full span. Where a change is already covered in Block 1, note that; focus the block on the additional changes only Block 2 brings in.
-5. Command:
+5. Local OSC 133 bundle patch: `PATCH_STATE`; Step 7b re-applies it, the same work as any install.
+6. Command:
 
 ```bash
 npm install -g @earendil-works/pi-coding-agent@<LATEST> --min-release-age=0
@@ -206,7 +220,24 @@ Use the command corresponding to the user's choice:
 
 Run the command via `bash`, capturing both stdout and stderr, and surface the result to the user. If the install fails with a non-zero exit or no `pi` binary on the resulting PATH, report the failure. If the install succeeds, report the new version to the user.
 
-After a successful upgrade, remind the user to run `pi update --extensions` when `settings.json` lists npm pi packages, and to use `/reload` or restart pi so auto-discovered extensions pick up the new runtime. Extensions under `~/.pi/agent/extensions/` or `.pi/extensions/` import types from the globally installed `@earendil-works/pi-coding-agent` at load time; there is no separate `install-types` step in this dotfiles repo unless a project adds its own dev toolchain for extension authoring.
+### Step 7b: Re-apply the OSC 133 bundle patch
+
+The install restored the strip, so patch the fresh bundle before calling the upgrade done:
+
+```bash
+CHUNK=$(rg -l 'this\.render\(width\)\.map\(line=>line\.replace\(OSC133_ZONE_PREFIX3,""\)\)' "$CHUNKS" | head -1)
+python3 - "$CHUNK" <<'PY'
+import sys
+p = sys.argv[1]; old = 'this.render(width).map(line=>line.replace(OSC133_ZONE_PREFIX3,""))'
+s = open(p, encoding='utf-8').read(); assert s.count(old) == 1
+open(p, 'w', encoding='utf-8').write(s.replace(old, 'this.render(width)'))
+PY
+node --input-type=module --check < "$CHUNK"
+```
+
+Report the path and byte delta. A different match count means the shape changed: stop, and do not widen the pattern. Leave `OSC133_ZONE_PREFIX` and `_PREFIX2` alone; they drive overlay and search rendering. A clean `npm install` is not proof of the patch, so finish on tmux `copy-mode` previous-prompt and next-prompt.
+
+After a successful upgrade and patch, remind the user to run `pi update --extensions` when `settings.json` lists npm pi packages, and to use `/reload` or restart pi so auto-discovered extensions pick up the new runtime. Extensions under `~/.pi/agent/extensions/` or `.pi/extensions/` import types from the globally installed `@earendil-works/pi-coding-agent` at load time; there is no separate `install-types` step in this dotfiles repo unless a project adds its own dev toolchain for extension authoring.
 
 ## Notes
 
@@ -217,3 +248,5 @@ After a successful upgrade, remind the user to run `pi update --extensions` when
 - `min-release-age` in npm 11+ makes `npm install` resolve to the newest version older than the cooldown, and npm does not protect against downgrades: if every version newer than `CURRENT` is inside the cooldown window, a plain install will silently move the user to a lower version. Always check Step 2's classification before recommending the plain command.
 - The cooldown is read from npm's effective configuration with `npm config get min-release-age`; do not infer it from a hard-coded value or read `.npmrc` files.
 - When a breaking change landed inside the cooldown window, extensions authored against the newer API may work on `LATEST` but not on `COOLDOWN_LATEST`, or vice versa on downgrade. Call this out in the per-block impact analysis.
+- The patch is undone by `pi update`, `pi update --extensions`, and the mise `node` postinstall in `aspects/dotfiles/files/.config/mise/config.toml`, which also leaves this runtime unpinned. Mention both when the user wants the upgrade to last: that takes a pin plus a tracked home for the patch instead of a hand edit.
+- Keep `PATCH_STATE` out of the per-item table; it is install-side, not a local resource. Never offer `fullscreen` or dropping the pin as a substitute for patching.
