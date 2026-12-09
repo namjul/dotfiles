@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { getNativeClipboard } from '@earendil-works/pi-tui'
 
@@ -73,6 +73,21 @@ function readPrimarySelection(): string {
   return ''
 }
 
+function clearPrimarySelection(): boolean {
+  if (!process.env.WAYLAND_DISPLAY) return false
+  try {
+    const child = spawn('wl-copy', ['--primary', '--clear'], {
+      detached: true,
+      stdio: 'ignore'
+    })
+    child.on('error', () => {})
+    child.unref()
+    return true
+  } catch {
+    return false
+  }
+}
+
 type LiveSelectionReader = {
   getActiveSelectionText?: () => string | undefined
 }
@@ -105,10 +120,13 @@ function remember(result: QuoteResult | undefined): QuoteResult | undefined {
 }
 
 /**
- * Freshness decides the source, not availability. A copy made since the last
- * lookup outranks the primary selection, because PRIMARY keeps advertising a
- * browser selection long after the highlight is gone, which would otherwise
- * shadow the text just copied from the transcript.
+ * Selection outranks clipboard (matching the original quote extension). On
+ * Wayland, PRIMARY is cleared after reading (same pattern as bin/writing-tool)
+ * so the next lookup falls through to clipboard and re-selecting the same text
+ * still counts as new.
+ * ponytail: no watch timestamps; an unquoted PRIMARY highlight made after
+ * startup can still beat a later copy-without-selecting (e.g. a "Copy link"
+ * button). Add wl-paste --watch only if that comes up.
  */
 async function readQuoteSource(ctx: ExtensionContext): Promise<QuoteResult | undefined> {
   const live = await readLiveTuiSelection(ctx)
@@ -122,12 +140,13 @@ async function readQuoteSource(ctx: ExtensionContext): Promise<QuoteResult | und
 
   if (live && live.text !== lastQuoted) return remember(live)
 
-  if (clipboard && clipboardCopied && clipboard !== lastQuoted) {
-    return remember({ text: clipboard, source: 'clipboard' })
+  if (selectionChanged) {
+    if (clearPrimarySelection()) seenSelection = ''
+    return remember({ text: selection, source: 'selection' })
   }
 
-  if (selectionChanged && selection !== lastQuoted) {
-    return remember({ text: selection, source: 'selection' })
+  if (clipboard && clipboardCopied && clipboard !== lastQuoted) {
+    return remember({ text: clipboard, source: 'clipboard' })
   }
 }
 
@@ -165,11 +184,11 @@ export default function quoteExtension(pi: ExtensionAPI) {
     }
   })
 
-  // The clipboard is primed here so a copy that predates the session cannot
-  // outrank the first selection quoted after it.
+  // Prime clipboard and PRIMARY so pre-session state cannot trigger on first use.
   void readClipboard().then((text) => {
     seenClipboard ??= text.trim()
   })
+  seenSelection = readPrimarySelection().trim()
 
   pi.registerShortcut('alt+q', {
     description: 'Quote current selection into editor',
