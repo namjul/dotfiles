@@ -5,7 +5,8 @@
       "headers": {
         "Authorization": "Bearer ${DOCMOST_API_KEY}"
       },
-      "exposure": "codemode"
+      "exposure": "codemode",
+      "enabled": false
     },
     "chrome-devtools": {
       "command": "aubx",
