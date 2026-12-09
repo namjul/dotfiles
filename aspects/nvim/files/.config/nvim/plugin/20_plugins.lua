@@ -410,12 +410,12 @@ end)
 later(function()
   add('mfussenegger/nvim-lint')
 
-  local function find_nodemodules_bin(binary_name)
-    local current_dir = vim.fn.getcwd()
+  local function find_nodemodules_bin(binary_name, start_dir)
+    local current_dir = start_dir or vim.fn.getcwd()
 
     local matcher = function(dir)
       local binary_path = dir .. '/node_modules/.bin/' .. binary_name
-      if vim.fn.filereadable(binary_path) == 1 then return binary_path end
+      if vim.fn.executable(binary_path) == 1 then return binary_path end
       return nil
     end
 
@@ -430,45 +430,63 @@ later(function()
     return nil -- Not found
   end
 
-  local get_lsp_client = function()
-    -- Get lsp client for current buffer
-    local buf_ft = vim.api.nvim_buf_get_option(0, 'filetype')
-    local clients = vim.lsp.get_clients({ bufnr = 0 })
-    if next(clients) == nil then return nil end
-
-    for _, client in pairs(clients) do
-      local filetypes = client.config.filetypes
-      if filetypes and vim.fn.index(filetypes, buf_ft) ~= -1 then return client end
-    end
-
-    return nil
-  end
+  local eslint_config_files = {
+    'eslint.config.ts',
+    'eslint.config.mts',
+    'eslint.config.cts',
+    'eslint.config.js',
+    'eslint.config.mjs',
+    'eslint.config.cjs',
+    '.eslintrc',
+    '.eslintrc.js',
+    '.eslintrc.cjs',
+    '.eslintrc.json',
+    '.eslintrc.yaml',
+    '.eslintrc.yml',
+  }
 
   local has_lint, lint = pcall(require, 'lint')
   if has_lint then
     local linters = {
       eslint = {
-        'javascript',
-        'javascriptreact',
-        'javascript.jsx',
-        'typescript',
-        'typescriptreact',
-        'typescript.tsx',
-        'vue',
+        filetypes = {
+          'javascript',
+          'javascriptreact',
+          'javascript.jsx',
+          'typescript',
+          'typescriptreact',
+          'typescript.tsx',
+          'vue',
+        },
+        cmd = function(cwd)
+          if not cwd then return nil end
+          local binary_name = 'eslint'
+          return find_nodemodules_bin(binary_name, cwd) or binary_name
+        end,
+        -- ESLint resolves its config from the process working directory, not
+        -- from `--stdin-filename`, so lint in the directory that owns the
+        -- config rather than the LSP root (which can be a monorepo root).
+        cwd = function() return vim.fs.root(0, eslint_config_files) end,
+        condition = function(linter) return linter.cwd ~= nil end,
       },
     }
 
-    local eslint = require('lint').linters.eslint
-    eslint.cmd = function()
-      local binary_name = 'eslint'
-      local local_binary = find_nodemodules_bin(binary_name)
-      return local_binary or binary_name
-    end
-
-    -- register each linter by filetype
-    for linter, filetypes in pairs(linters) do
-      for _, ft in ipairs(filetypes) do
-        lint.linters_by_ft[ft] = { linter }
+    -- register each linter by filetype, and as a function that `try_lint`
+    -- evaluates per run: `cmd` and `args` are the only fields nvim-lint
+    -- evaluates, its `cwd` schema takes a plain string, so a per-buffer cwd
+    -- cannot live on the linter table directly
+    for name, entry in pairs(linters) do
+      local base = lint.linters[name]
+      local cmd, cwd = entry.cmd, entry.cwd
+      lint.linters[name] = function()
+        local resolved_cwd = cwd and cwd()
+        local resolved_cmd = type(cmd) == 'function' and cmd(resolved_cwd) or cmd
+        local linter = type(base) == 'function' and base() or vim.deepcopy(base)
+        return vim.tbl_extend('force', linter, { cmd = resolved_cmd, cwd = resolved_cwd })
+      end
+      for _, ft in ipairs(entry.filetypes) do
+        lint.linters_by_ft[ft] = lint.linters_by_ft[ft] or {}
+        if not vim.tbl_contains(lint.linters_by_ft[ft], name) then table.insert(lint.linters_by_ft[ft], name) end
       end
     end
 
@@ -480,13 +498,16 @@ later(function()
         -- avoid superfluous noise, notably within the handy LSP pop-ups that
         -- describe the hovered symbol using Markdown.
         if vim.bo.modifiable then
-          local client = get_lsp_client() or {}
-          -- check if linter is is available
-          for linter in pairs(linters) do
-            if vim.fn.executable(lint.linters[linter].cmd()) == 1 then
-              lint.try_lint(linter, { cwd = client.root_dir }) -- `try_lint` includes a filetypecheck which `lint.try_lint(linter)` does not
-            end
-          end
+          -- names are omitted so that `linters_by_ft` gates on the filetype
+          lint.try_lint(nil, {
+            -- check if linter is applicable and available
+            filter = function(linter)
+              local entry = linters[linter.name]
+              if entry and entry.condition and not entry.condition(linter) then return false end
+              local linter_cmd = linter.cmd
+              return vim.fn.executable(type(linter_cmd) == 'function' and linter_cmd() or linter_cmd) == 1
+            end,
+          })
         end
       end,
     })
