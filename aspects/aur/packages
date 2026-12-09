@@ -124,6 +124,8 @@ packages=(
   notmuch # https://notmuchmail.org
   btop # https://github.com/aristocratos/btop
   mpv # https://mpv.io/
+  vlc # https://www.videolan.org/vlc/
+  vlc-plugin-dvd vlc-plugin-ffmpeg # dvd:// access + libavcodec decoders (mpgv, a52); vlc-plugin-cddb for audio CDs
   gnupg # https://www.gnupg.org/
   starship # https://starship.rs
   zoxide # https://github.com/ajeetdsouza/zoxide
