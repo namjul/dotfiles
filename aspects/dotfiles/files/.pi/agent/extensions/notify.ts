@@ -145,8 +145,8 @@ async function inView(place: Place, windows: ReadonlyArray<NiriWindow>): Promise
 function notify(summary: string, place: Place, window: NiriWindow | undefined): void {
   const clickable = Boolean(place.pane || window);
   const args = clickable
-    ? ['-a', 'pi', '-t', '5000', '-A', 'default=Focus', '-w', summary, 'Ready for input']
-    : ['-a', 'pi', '-t', '5000', summary, 'Ready for input'];
+    ? ['-a', 'pi', '-t', '10000', '-A', 'default=Focus', '-w', summary, 'Ready for input']
+    : ['-a', 'pi', '-t', '10000', summary, 'Ready for input'];
   const child = execFile('notify-send', args);
   child.on('error', () => {});
   if (!clickable) return;
