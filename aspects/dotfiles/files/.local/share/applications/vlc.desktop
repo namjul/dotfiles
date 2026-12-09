@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=VLC media player
+Icon=vlc
+TryExec=vlc
+Exec=vlc --started-from-file %U
+Terminal=false
+StartupWMClass=vlc
