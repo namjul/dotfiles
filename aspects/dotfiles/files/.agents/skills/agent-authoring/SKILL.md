@@ -9,19 +9,11 @@ Guidance for writing skills and prompt templates that are concise, intent-focuse
 
 ## Where to Save Skills
 
-**Canonical path:** `../../<category>/<skill-name>/SKILL.md`
+**Canonical path:** `aspects/dotfiles/files/.agents/skills/<skill-name>/SKILL.md` (`~/.agents/skills` is symlinked as a directory, so no `index.ts` registration is needed).
 
-Categories:
+**Prompt templates:** `aspects/dotfiles/files/.pi/agent/prompts/<name>.md` -- thin wrappers that invoke a skill (`~/.pi/agent/prompts` is symlinked as a directory). Use `$ARGUMENTS` for user input passed after the slash command.
 
-- `seed/` — thinking, inquiry, concept work (e.g. `untangle-concept`, `cognitive-motion`)
-- `general/` — cross-domain utilities (e.g. `agent-authoring`, `conversation-capture`)
-- `engineering/` — code and repo workflows (e.g. `plan`, `explore-design-space`)
-
-After creating a skill, register it in `aspects/dotfiles/index.ts` under the `skills` array so fig deploys it.
-
-**Prompt templates:** `aspects/dotfiles/files/.agents/prompts/<name>.md` — thin wrappers that invoke a skill. Register in `index.ts` under `prompts`. Use `$ARGUMENTS` for user input passed after the slash command.
-
-Do not save skills to `~/.claude/skills/` directly — that path is deployed from dotfiles.
+Do not save skills to `~/.claude/skills/` directly -- that path is deployed from dotfiles.
 
 ## Core Principle
 

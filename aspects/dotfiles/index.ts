@@ -47,11 +47,12 @@ variables(({ identity }) => ({
     ".config/xdg-terminals.list",
     ".claude/settings.json",
     ".pi/agent/extensions",
+    ".pi/agent/prompts",
+    ".pi/agent/themes",
     ".pi/agent/settings.json",
     ".pi/agent/models.json",
     ".pi/agent/mcp.json",
-    ".pi/agent/themes/gruvbox-dark-soft.json",
-    ".pi/agent/themes/gruvbox-light-soft.json",
+    ".agents/skills",
     ".config/mise/config.toml",
     ".config/bat/config",
     ".gemini/config/skills.json",
@@ -129,88 +130,6 @@ variables(({ identity }) => ({
     ".config/git/config.tmpl",
     ".config/chromium-flags.conf.tmpl",
     ".hgrc.tmpl",
-  ],
-  skills: [
-    ".agents/skills/seed/attractor-protocol",
-    ".agents/skills/seed/unfold",
-    ".agents/skills/seed/explore-writing-reviewer",
-    ".agents/skills/seed/hegelian-dialectic-skill",
-    ".agents/skills/seed/pivot-card",
-    ".agents/skills/seed/ontoedit-analysis",
-    ".agents/skills/seed/untangle-concept",
-    ".agents/skills/general/agent-authoring",
-    ".agents/skills/general/ai-writing-signs",
-    ".agents/skills/general/browser-tools",
-    ".agents/skills/general/caveman",
-    ".agents/skills/general/conversation-capture",
-    ".agents/skills/general/create-task",
-    ".agents/skills/general/creative-guardian",
-    ".agents/skills/general/etymology-research",
-    ".agents/skills/general/flashcards",
-    ".agents/skills/general/find-skills",
-    ".agents/skills/general/manage-aspects",
-    ".agents/skills/general/open-change",
-    ".agents/skills/general/pause-and-expand-tutor",
-    ".agents/skills/general/reflect",
-    ".agents/skills/general/research",
-    ".agents/skills/general/socratic-tutor",
-    ".agents/skills/general/tg-cli",
-    ".agents/skills/general/timewarrior",
-    ".agents/skills/general/website-rebuild-workflow",
-    ".agents/skills/general/yt-dlp",
-    ".agents/skills/engineering/code",
-    ".agents/skills/engineering/code-review",
-    ".agents/skills/engineering/codebase-walkthrough",
-    ".agents/skills/engineering/commit",
-    ".agents/skills/engineering/commit-if-clear",
-    ".agents/skills/engineering/deep-modules",
-    ".agents/skills/engineering/documentation",
-    ".agents/skills/engineering/explore-design-space",
-    ".agents/skills/engineering/gitlab",
-    ".agents/skills/engineering/investigate",
-    ".agents/skills/engineering/minimal-step-pair-programming",
-    ".agents/skills/engineering/neovim",
-    ".agents/skills/engineering/plan",
-    ".agents/skills/engineering/verify-plan",
-    ".agents/skills/engineering/ponytail",
-    ".agents/skills/engineering/review-architecture",
-    ".agents/skills/engineering/socratic-code-mentor",
-    ".agents/skills/engineering/sr-eng-review",
-    ".agents/skills/engineering/video-compress",
-    ".agents/skills/engineering/vocabulary",
-    ".agents/skills/engineering/wizard",
-    ".agents/skills/engineering/zx-markdown-scaffold",
-  ],
-  prompts: [
-    ".agents/prompts/commit.md",
-    ".agents/prompts/commit-plan.md",
-    ".agents/prompts/commit-if-clear.md",
-    ".agents/prompts/plan.md",
-    ".agents/prompts/caveman.md",
-    ".agents/prompts/present.md",
-    ".agents/prompts/wn.md",
-    ".agents/prompts/code.md",
-    ".agents/prompts/suppose.md",
-    ".agents/prompts/ask.md",
-    ".agents/prompts/unfold.md",
-    ".agents/prompts/variants.md",
-    ".agents/prompts/causal.md",
-    ".agents/prompts/ontoedit.md",
-    ".agents/prompts/handoff.md",
-    ".agents/prompts/mannered-prose.md",
-    ".agents/prompts/explain-plainly.md",
-    ".agents/prompts/review.md",
-    ".agents/prompts/restate.md",
-    ".agents/prompts/notes.md",
-    ".agents/prompts/pi-update.md",
-    ".agents/prompts/ground.md",
-    ".agents/prompts/steps.md",
-    ".agents/prompts/ga.md",
-    ".agents/prompts/verify.md",
-    ".agents/prompts/push.md",
-    ".agents/prompts/minimal.md",
-    ".agents/prompts/stop.md",
-    ".agents/prompts/releasing-unnecessary-complexity.md"
   ],
   agents: [".agents/AGENTS.md"],
   wireguard: [
@@ -303,34 +222,8 @@ if (import.meta.main) {
       break;
     }
     case "agents": {
-      const piDestination = path.home.join(".pi", "agent");
-
-      const skills = variable.paths("skills");
-      for (const src of skills) {
-        for (const dest of [path.home.join(".agents")]) {
-          const r = await file({
-            force: true,
-            path: dest.join("skills", src.basename),
-            src: path.aspect.join("files", src),
-            state: "link",
-          });
-          assert.result(r);
-        }
-      }
-
-      const prompts = variable.paths("prompts");
-      for (const src of prompts) {
-        const r = await file({
-          force: true,
-          path: piDestination.join("prompts", src.basename),
-          src: path.aspect.join("files", src),
-          state: "link",
-        });
-        assert.result(r);
-      }
-
       const destinations = [
-        piDestination,
+        path.home.join(".pi", "agent"),
         path.home.join(".gemini"),
         path.home.join(".claude"),
       ];
