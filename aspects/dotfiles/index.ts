@@ -76,7 +76,11 @@ variables(({ identity }) => ({
     ".config/spyglass",
     ".config/xdg-desktop-portal",
     ".config/ripgrep",
-    ".config/fish",
+    ".config/fish/config.fish",
+    ".config/fish/fish_plugins",
+    ".config/fish/conf.d",
+    ".config/fish/functions",
+    ".config/fish/completions",
     ".config/zathura",
     ".config/opencode/opencode.json",
     ".config/opencode/tui.json",
@@ -154,6 +158,16 @@ if (import.meta.main) {
       const hardlinkFiles = new Set([
         ".config/gammastep/config.ini",
       ]);
+      const copyFiles = new Set([
+        ".bashrc",
+        ".bash_profile",
+        ".npmrc",
+        ".config/fish/config.fish",
+        ".config/fish/fish_plugins",
+        ".config/fish/conf.d",
+        ".config/fish/functions",
+        ".config/fish/completions",
+      ]);
       const skipOnArch = new Set([
         ".config/dunst",
         ".config/i3",
@@ -169,6 +183,19 @@ if (import.meta.main) {
         ".config/swaylock",
       ]);
 
+      const fishDir = path.home.join(".config", "fish");
+      const fishVarsSource = path.aspect
+        .join("files", ".config", "fish", "fish_variables")
+        .toString();
+      const fishVarsDest = fishDir.join("fish_variables").toString();
+      await file({ path: fishDir, state: "directory", force: true });
+      if (
+        (await stat(fishVarsDest)) === null &&
+        (await stat(fishVarsSource)) !== null
+      ) {
+        await file({ path: fishVarsDest, src: fishVarsSource, state: "copy" });
+      }
+
       for (const src of files) {
         const rel = src.toString();
         if (when("arch") && skipOnArch.has(rel)) continue;
@@ -177,11 +204,17 @@ if (import.meta.main) {
         const source = path.aspect.join("files", src).toString();
         if (await skipNotDecrypted(source, rel)) continue;
 
+        const state = hardlinkFiles.has(rel)
+          ? "hardlink"
+          : copyFiles.has(rel)
+          ? "copy"
+          : "link";
+
         await file({
           force: true,
           path: path.home.join(src),
           src: source,
-          state: hardlinkFiles.has(src.toString()) ? "hardlink" : "link",
+          state,
         });
       }
 

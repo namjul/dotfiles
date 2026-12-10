@@ -1,4 +1,10 @@
 function sandbox
+  set -l profile base
+  if test (count $argv) -ge 2; and test "$argv[1]" = "--profile"
+    set profile $argv[2]
+    set argv $argv[3..]
+  end
+
   if not set -q SANDBOX_BLOCKED_FOLDERS
     echo sandbox: SANDBOX_BLOCKED_FOLDERS unset >&2
     return 1
@@ -12,7 +18,7 @@ function sandbox
 
   set -l target_cmd $argv
   if test (count $argv) -eq 0
-    set target_cmd fish
+    set target_cmd fish --no-config
   end
 
   echo sandbox: masked $SANDBOX_BLOCKED_FOLDERS
@@ -36,5 +42,6 @@ function sandbox
         --unshare-all \
         --share-net \
         --die-with-parent \
-        $target_cmd
+        -- \
+        (mise -C $HOME which nono) run --silent --no-diagnostics --profile $profile --allow-cwd -- $target_cmd
 end

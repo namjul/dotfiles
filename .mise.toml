@@ -2,7 +2,6 @@ monorepo_root = true
 
 [env]
 FIG_IDENTITY = "${FIG_IDENTITY:-namjul}"
-NONO_BYPASS_DIR = "{{config_root}}"
 
 [monorepo]
 config_roots = [
