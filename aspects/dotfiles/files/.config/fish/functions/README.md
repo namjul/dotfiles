@@ -23,8 +23,6 @@ This page is a 1:1 index of the functions you own here. Extra functions defined 
 |---|---|---|
 | `_fzf_git_helpers.fish` | `is_in_git_repo`, `fzf-down` | Shared helpers for `gf`/`gb`/`gt`/`gc`/`gr` |
 | `cd.fish` | `cd` | Alias to `zd` (zoxide when the arg is not a real path) |
-| `claude.fish` | `claude` | Run `claude` inside `sandbox` |
-| `codex.fish` | `codex` | Run `codex` inside `sandbox` |
 | `compress.fish` | `compress` | `tar -czf <dir>.tar.gz <dir>` |
 | `decompress.fish` | `decompress` | `tar -xzf` |
 | `dip.fish` | `dip` | Kill `ssh -L port:localhost:port` forwards |
