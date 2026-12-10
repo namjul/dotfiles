@@ -177,3 +177,34 @@ Deno.test("file(): returns Result error instead of throwing on inaccessible pare
     await Deno.remove(tmpDir, { recursive: true });
   }
 });
+
+Deno.test("file(): copies a directory recursively and replaces existing target with force", async () => {
+  const tmpDir = await Deno.makeTempDir();
+  const srcDir = `${tmpDir}/src`;
+  const targetDir = `${tmpDir}/dest`;
+  try {
+    await Deno.mkdir(`${srcDir}/nested`, { recursive: true });
+    await Deno.writeTextFile(`${srcDir}/nested/a.txt`, "hello");
+
+    const first = await file({
+      path: targetDir,
+      src: srcDir,
+      state: "copy",
+      force: true,
+    });
+    assertEquals(Result.isErr(first), false);
+    assertEquals(await Deno.readTextFile(`${targetDir}/nested/a.txt`), "hello");
+
+    await Deno.writeTextFile(`${srcDir}/nested/a.txt`, "updated");
+    const second = await file({
+      path: targetDir,
+      src: srcDir,
+      state: "copy",
+      force: true,
+    });
+    assertEquals(Result.isErr(second), false);
+    assertEquals(await Deno.readTextFile(`${targetDir}/nested/a.txt`), "updated");
+  } finally {
+    await Deno.remove(tmpDir, { recursive: true });
+  }
+});

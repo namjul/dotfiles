@@ -323,7 +323,15 @@ async function copyFile(options: FileSourceOptions): Promise<FileResult> {
     return Result.err({ type: "SOURCE_NOT_FOUND", path: src });
   }
 
-  if (fs.pathExistsSync(targetPath)) {
+  let targetExists = false;
+  try {
+    fs.lstatSync(targetPath);
+    targetExists = true;
+  } catch {
+    targetExists = false;
+  }
+
+  if (targetExists) {
     if (!force) {
       return Result.err({
         type: "TARGET_EXISTS",
@@ -332,7 +340,7 @@ async function copyFile(options: FileSourceOptions): Promise<FileResult> {
       });
     }
     try {
-      const err = await rm(targetPath, { sudo });
+      const err = await rm(targetPath, { recurse: true, sudo });
       if (err) throw err;
     } catch (cause) {
       if (sudo) {
@@ -348,7 +356,8 @@ async function copyFile(options: FileSourceOptions): Promise<FileResult> {
   }
 
   try {
-    const err = await cp(src, targetPath, { sudo });
+    const recurse = fs.statSync(src).isDirectory();
+    const err = await cp(src, targetPath, { recurse, sudo });
     if (err) throw err;
     if (Option.isSome(mode)) {
       const err = await chmod(mode, targetPath, { sudo });

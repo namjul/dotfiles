@@ -2,6 +2,7 @@ import { getSudoPassphrase } from "../context.ts";
 import { run } from "../run.ts";
 
 type Options = {
+  recurse?: boolean;
   sudo?: boolean;
 };
 
@@ -10,8 +11,12 @@ export async function cp(
   dest: string,
   options: Options = {},
 ): Promise<Error | null> {
+  const args = [src, dest];
+  if (options.recurse) {
+    args.unshift("-R");
+  }
   const passphrase = options.sudo ? await getSudoPassphrase() : undefined;
-  const r = await run("cp", [src, dest], {
+  const r = await run("cp", args, {
     ...(passphrase !== undefined ? { passphrase } : {}),
   });
 
