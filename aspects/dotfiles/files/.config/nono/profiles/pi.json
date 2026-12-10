@@ -1,0 +1,28 @@
+{
+  "extends": "base",
+  "meta": {
+    "name": "pi",
+    "description": "Pi coding agent sandbox"
+  },
+  "workdir": {
+    "access": "readwrite"
+  },
+  "filesystem": {
+    "allow": [
+      "$HOME/.pi/agent",
+      "$HOME/.config/sentry"
+    ],
+    "read": [
+      "$HOME/.pi/agent/extensions",
+      "$HOME/.pi/agent/prompts",
+      "$HOME/.pi/agent/themes",
+      "$HOME/.agents/skills"
+    ],
+    "read_file": [
+      "$HOME/.pi/agent/AGENTS.md",
+      "$HOME/.pi/agent/settings.json",
+      "$HOME/.pi/agent/models.json",
+      "$HOME/.pi/agent/mcp.json"
+    ]
+  }
+}

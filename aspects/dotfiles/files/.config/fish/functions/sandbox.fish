@@ -22,17 +22,19 @@ function sandbox
     set -a tmpfs_args --tmpfs $folder
   end
 
-  # Kill SSH material (keys + agent). Keep full / and --share-net for tooling/HTTPS.
-  set -a tmpfs_args --tmpfs $HOME/.ssh
-  set -a tmpfs_args --tmpfs /run/user/(id -u)/gnupg
+  # Mask host agent/keyring sockets (Linux Landlock does not mediate AF_UNIX connect).
+  set -l uid (id -u)
+  for sock_dir in gnupg gcr keyring p11-kit
+    if test -d /run/user/$uid/$sock_dir
+      set -a tmpfs_args --tmpfs /run/user/$uid/$sock_dir
+    end
+  end
 
   bwrap --dev-bind / / \
+        --proc /proc \
         $tmpfs_args \
         --unshare-all \
         --share-net \
-        --unsetenv SSH_AUTH_SOCK \
-        --unsetenv SSH_AGENT_PID \
-        --unsetenv GPG_AGENT_INFO \
-        --setenv IN_SANDBOX 1 \
+        --die-with-parent \
         $target_cmd
 end

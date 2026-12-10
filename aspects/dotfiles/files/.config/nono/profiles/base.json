@@ -1,0 +1,38 @@
+{
+  "extends": "default",
+  "meta": {
+    "name": "base",
+    "description": "Shared coding environment: mise, runtimes, git, and user caches"
+  },
+  "groups": {
+    "include": [
+      "mise_manager",
+      "user_caches_linux",
+      "linux_temp_read",
+      "git_config",
+      "node_runtime",
+      "python_runtime",
+      "go_runtime"
+    ]
+  },
+  "workdir": {
+    "access": "readwrite"
+  },
+  "environment": {
+    "set_vars": {
+      "IN_SANDBOX": "1",
+      "NPM_CONFIG_CACHE": "$HOME/.cache/npm"
+    }
+  },
+  "filesystem": {
+    "allow": [
+      "$HOME/.local/share/aube"
+    ],
+    "read": [
+      "$HOME/.config/ripgrep"
+    ],
+    "read_file": [
+      "$HOME/.config/mise/config.toml"
+    ]
+  }
+}

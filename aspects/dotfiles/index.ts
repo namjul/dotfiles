@@ -58,6 +58,7 @@ variables(({ identity }) => ({
     ".gemini/config/skills.json",
     // symlinked directories
     ".xmonad",
+    ".config/nono",
     ".config/pitchfork",
     ".config/darkman",
     ".config/shellfirm",
