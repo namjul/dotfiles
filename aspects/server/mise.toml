@@ -67,6 +67,13 @@ source = "host/etc/gitconfig"
 source = "bootstrap/root/.bashrc"
 template = true
 
+[bootstrap.directories."/root/.ssh"]
+mode = "0700"
+
+[bootstrap.files."/root/.ssh/authorized_keys"]
+source = "bootstrap/root/.ssh/authorized_keys"
+mode = "0600"
+
 [bootstrap.files."/etc/systemd/system/caddy.service"]
 source = "aspects/caddy/caddy.service"
 
@@ -107,8 +114,9 @@ enabled = true
 run = '''
 #!/bin/sh
 set -eu
+grep -qE '^(ssh-|sk-|ecdsa-)' /root/.ssh/authorized_keys
+sshd -t
 systemctl restart ssh.service
-passwd -l root
 '''
 
 [bootstrap.linux.firewall]

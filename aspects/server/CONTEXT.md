@@ -76,4 +76,4 @@ New host (Day 1): `mise run local:prepare`, `mise run converge`, `mise run tails
 | Beszel disk & host metrics | `beszel` | `aspects/beszel/CONTEXT.md` |
 | Static sites / SSG builds | `website` | `archive/website/CONTEXT.md` (when promoted) |
 
-Design history: `docs/plans/2026-09-23-server-homelab-bootstrap-layout.md`.
+Design history: `docs/plans/2026-09-23-server-homelab-bootstrap-layout.md`. Offline recovery: `docs/homelab-recovery.md`.
