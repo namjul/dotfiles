@@ -1,0 +1,5 @@
+# Loaded only on homelab via `mise bootstrap remote --remote-env homelab`.
+
+[tools]
+nono = "latest"
+"npm:@getpaseo/cli" = "latest"

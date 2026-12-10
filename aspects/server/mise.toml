@@ -194,7 +194,7 @@ run = """
 #!/usr/bin/env bash
 set -euo pipefail
 cd "${MISE_CONFIG_ROOT}"
-mise bootstrap remote homelab --yes -q
+mise bootstrap remote homelab --remote-env homelab --yes -q
 """
 
 [tasks."os:upgrade"]

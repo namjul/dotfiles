@@ -1,0 +1,7 @@
+endpoints:
+  - name: paseo
+    group: homelab
+    url: "https://paseo.{{ vars.DNS_DOMAIN }}/api/health"
+    interval: 60s
+    conditions:
+      - "[STATUS] == 200"

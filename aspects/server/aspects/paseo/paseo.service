@@ -1,0 +1,27 @@
+[Unit]
+Description=Paseo daemon (homelab)
+After=network.target network-online.target paseo-proxy.service
+Requires=network-online.target
+Wants=paseo-proxy.service
+
+[Service]
+Type=simple
+WorkingDirectory=/root/.local/share/paseo/workspace
+Environment=HOME=/root
+Environment=PATH=/root/.local/share/mise/shims:/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+EnvironmentFile=-/etc/environment
+EnvironmentFile=/root/.config/paseo/paseo.env
+ExecStart=/root/.local/bin/mise exec node npm:@getpaseo/cli -- paseo daemon run
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+ProtectProc=invisible
+ProtectSystem=strict
+ReadWritePaths=/root/.local/share/paseo/home /root/.local/share/paseo/workspace -/root/.pi
+InaccessiblePaths=/root/.config/paseo /root/.local/share/paseo/password /root/.ssh /etc/caddy -/root/.config/age -/root/.config/fnox -/root/.local/share/actualbudget -/root/.local/share/anki -/root/.local/share/beszel -/root/.local/share/caddy -/root/.local/share/health -/root/.local/share/nogon -/root/.local/share/silverbullet -/root/.local/share/syncthing
+TasksMax=512
+
+[Install]
+WantedBy=multi-user.target
