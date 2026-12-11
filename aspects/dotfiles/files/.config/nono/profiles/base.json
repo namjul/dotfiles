@@ -26,14 +26,19 @@
   },
   "filesystem": {
     "allow": [
-      "$HOME/.local/share/aube"
+      "$HOME/.local/share/aube",
+      "$HOME/.local/share/nvim",
+      "$HOME/.local/state/nvim"
     ],
     "read": [
       "/proc",
-      "$HOME/.config/ripgrep"
+      "$HOME/.config/ripgrep",
+      "$HOME/opt/nvim",
+      "$HOME/.config/nvim"
     ],
     "read_file": [
-      "$HOME/.config/mise/config.toml"
+      "$HOME/.config/mise/config.toml",
+      "$HOME/.local/state/vimrc_background"
     ]
   }
 }
