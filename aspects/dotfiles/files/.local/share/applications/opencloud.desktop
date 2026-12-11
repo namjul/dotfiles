@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OpenCloud
+Comment=OpenCloud desktop synchronization client
+Exec=opencloud --showsettings %u
+Terminal=false
+Categories=Network;FileTransfer;Utility;
+StartupWMClass=OpenCloud
+MimeType=x-scheme-handler/opencloud;
