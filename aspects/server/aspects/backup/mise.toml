@@ -1,0 +1,66 @@
+# Loaded via aspects/server/.mise/conf.d/backup -> this folder (config_root).
+
+[vars]
+# Synology NAS SFTP target (edit to match your LAN setup before running `mise run converge`)
+BACKUP_SYNOLOGY_HOST = "192.168.0.250"
+BACKUP_SYNOLOGY_PORT = "22"
+BACKUP_SYNOLOGY_USER = "homelab_backup"
+BACKUP_SYNOLOGY_PATH = "/homelab_backup/restic"
+BACKUP_KEEP_DAILY = "7"
+BACKUP_KEEP_WEEKLY = "4"
+BACKUP_KEEP_MONTHLY = "6"
+
+[bootstrap.directories."/root/.config/backup"]
+mode = "0700"
+
+[bootstrap.directories."/root/.config/mise/conf.d"]
+mode = "0755"
+
+[bootstrap.files."/root/.config/mise/conf.d/backup.toml"]
+source = "mise.homelab.toml"
+mode = "0644"
+
+[bootstrap.files."/root/.config/backup/ssh_config"]
+source = "ssh_config"
+template = true
+mode = "0600"
+
+[bootstrap.files."/root/.config/backup/env"]
+template = true
+mode = "0600"
+content = """
+RESTIC_REPOSITORY=sftp:synology-backup:{{ vars.BACKUP_SYNOLOGY_PATH }}
+RESTIC_PASSWORD_FILE=/root/.config/backup/password
+RESTIC_CACHE_DIR={{ vars.XDG_CACHE_HOME }}/restic
+BACKUP_SSH_CONFIG=/root/.config/backup/ssh_config
+BACKUP_KEEP_DAILY={{ vars.BACKUP_KEEP_DAILY }}
+BACKUP_KEEP_WEEKLY={{ vars.BACKUP_KEEP_WEEKLY }}
+BACKUP_KEEP_MONTHLY={{ vars.BACKUP_KEEP_MONTHLY }}
+GATUS_URL=http://127.0.0.1:8085
+GATUS_TOKEN_FILE=/root/.config/backup/gatus-token
+"""
+
+[bootstrap.files."/root/.config/backup/run.sh"]
+source = "run.sh"
+mode = "0700"
+
+[bootstrap.files."/etc/systemd/system/backup.service"]
+source = "backup.service"
+mode = "0644"
+notify = ["backup.timer"]
+
+[bootstrap.files."/etc/systemd/system/backup.timer"]
+source = "backup.timer"
+mode = "0644"
+notify = ["backup.timer"]
+
+[bootstrap.files."/root/.config/health/config/backup.yaml"]
+source = "health.yaml"
+template = true
+group = "homelab"
+mode = "0640"
+
+[bootstrap.services."backup.timer"]
+state = "running"
+enabled = true
+on_change = "restart"

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="List restic snapshots stored on Synology"
+set -euo pipefail
+
+ssh root@$SERVER 'set -euo pipefail
+set -a
+. /root/.config/backup/env
+set +a
+/root/.local/bin/mise exec restic -- restic -o "sftp.args=-F $BACKUP_SSH_CONFIG" snapshots'

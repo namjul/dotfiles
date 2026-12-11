@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description="Trigger backup.service on SERVER and print recent journal output"
+set -euo pipefail
+
+ssh root@$SERVER 'set -euo pipefail
+if systemctl start backup.service; then
+  journalctl -u backup.service -n 40 --no-pager
+else
+  journalctl -u backup.service -n 60 --no-pager >&2
+  exit 1
+fi'

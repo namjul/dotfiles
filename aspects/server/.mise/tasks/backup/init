@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+#MISE description="Verify Synology SFTP connection from SERVER and initialize the restic repository"
+set -euo pipefail
+
+echo "Testing SFTP connection to Synology from ${SERVER}..."
+if ! ssh root@$SERVER 'sftp -F /root/.config/backup/ssh_config -b /dev/null synology-backup >/dev/null'; then
+  echo "SFTP connection failed. Verify BACKUP_SYNOLOGY_* vars in aspects/server/aspects/backup/mise.toml, run converge + backup:push-secrets, and add the pubkey from backup:keygen to Synology." >&2
+  exit 1
+fi
+
+echo "Ensuring restic repository is initialized..."
+ssh root@$SERVER 'set -euo pipefail
+set -a
+. /root/.config/backup/env
+set +a
+if /root/.local/bin/mise exec restic -- restic -o "sftp.args=-F $BACKUP_SSH_CONFIG" cat config >/dev/null 2>&1; then
+  echo "Restic repository already initialized."
+else
+  /root/.local/bin/mise exec restic -- restic -o "sftp.args=-F $BACKUP_SSH_CONFIG" init
+fi'

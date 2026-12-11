@@ -1,0 +1,4 @@
+# Loaded on homelab via `mise bootstrap remote --remote-env homelab`.
+
+[tools]
+restic = "latest"

@@ -1,0 +1,14 @@
+[Unit]
+Description=Homelab restic backup to Synology
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=HOME=/root
+EnvironmentFile=-/etc/environment
+EnvironmentFile=/root/.config/backup/env
+ExecStart=/root/.config/backup/run.sh
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

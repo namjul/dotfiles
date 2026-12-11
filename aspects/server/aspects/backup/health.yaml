@@ -1,0 +1,6 @@
+external-endpoints:
+  - name: backup
+    group: homelab
+    token: "{{ exec(command='sh ' ~ config_root ~ '/gatus-token.sh') }}"
+    heartbeat:
+      interval: 27h

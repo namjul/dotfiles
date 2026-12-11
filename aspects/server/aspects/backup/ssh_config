@@ -1,0 +1,11 @@
+Host synology-backup
+  HostName {{ vars.BACKUP_SYNOLOGY_HOST }}
+  Port {{ vars.BACKUP_SYNOLOGY_PORT }}
+  User {{ vars.BACKUP_SYNOLOGY_USER }}
+  IdentityFile /root/.config/backup/id_ed25519
+  IdentitiesOnly yes
+  BatchMode yes
+  StrictHostKeyChecking accept-new
+  UserKnownHostsFile /root/.config/backup/known_hosts
+  ServerAliveInterval 30
+  ServerAliveCountMax 3

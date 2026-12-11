@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+#MISE description="Generate backup SSH key + restic password into sops-encrypted secrets/backup.yml (laptop-only)"
+#MISE tools={sops="latest"}
+#MISE interactive=true
+set -euo pipefail
+
+cd "${MISE_CONFIG_ROOT}"
+repo_root="$(git rev-parse --show-toplevel)"
+secret_file="secrets/backup.yml"
+
+if [[ -f "${secret_file}" ]]; then
+  echo "${secret_file} already exists."
+  pubkey="$(sops -d --extract '["public_key"]' "${secret_file}")"
+  echo "Homelab backup SSH public key (Synology ~/.ssh/authorized_keys):"
+  echo "  ${pubkey}"
+  exit 0
+fi
+
+tmpdir="$(mktemp -d)"
+trap 'rm -rf "${tmpdir}"' EXIT
+chmod 700 "${tmpdir}"
+
+ssh-keygen -q -t ed25519 -N "" -C "homelab-backup" -f "${tmpdir}/id_ed25519"
+
+echo -n "Restic repository password (leave blank to auto-generate; input hidden): " >&2
+IFS= read -rs pw
+echo >&2
+if [[ -z "${pw}" ]]; then
+  pw="$(od -An -tx1 -N 24 /dev/urandom | tr -dc a-f0-9)"
+  echo "Generated random restic repository password."
+else
+  echo -n "Confirm restic repository password: " >&2
+  IFS= read -rs pw2
+  echo >&2
+  if [[ "${pw}" != "${pw2}" ]]; then
+    echo "Passwords do not match." >&2
+    exit 1
+  fi
+  unset pw2
+fi
+
+pubkey="$(cat "${tmpdir}/id_ed25519.pub")"
+{
+  printf 'public_key: |-\n  %s\n' "${pubkey}"
+  printf 'private_key: |\n'
+  sed 's/^/  /' "${tmpdir}/id_ed25519"
+  printf 'restic_password: |-\n  %s\n' "${pw}"
+} > "${tmpdir}/backup.yml"
+unset pw
+
+mkdir -p secrets
+sops --config "${repo_root}/.sops.yaml" --encrypt --input-type yaml --output-type yaml "${tmpdir}/backup.yml" > "${secret_file}"
+echo "Created sops-encrypted ${secret_file} (commit it to git)."
+echo
+echo "Add this SSH public key to Synology backup user ~/.ssh/authorized_keys:"
+echo "  ${pubkey}"
