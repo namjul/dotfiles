@@ -91,6 +91,7 @@ if ! command -v tailscale >/dev/null 2>&1; then
   curl -fsSL https://tailscale.com/install.sh | sh
 fi
 if systemctl is-active --quiet caddy.service; then
+  systemctl daemon-reload
   if ! systemctl reload caddy.service; then
     echo 'NOTE: caddy reload failed; trying restart (see journalctl -u caddy.service if this fails)' >&2
     systemctl restart caddy.service || echo 'NOTE: caddy restart failed; fix config and run: systemctl restart caddy' >&2
@@ -293,7 +294,7 @@ description = 'Print Caddy admin API config from SERVER'
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
-ssh root@$SERVER 'curl -s http://localhost:2019/config/'
+ssh root@$SERVER 'curl -s --unix-socket /run/caddy/admin.sock http://localhost/config/'
 """
 
 [tasks."caddy:root-ca"]

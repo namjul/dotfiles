@@ -1,1 +1,5 @@
+{
+	admin unix//run/caddy/admin.sock
+}
+
 import /etc/caddy/conf.d/*.caddy

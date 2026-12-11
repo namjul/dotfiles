@@ -11,7 +11,7 @@ HTTPS edge for the Pi. **Not** an aspect with `default` / aspect `mise.toml` on 
 
 **TLS:** `Caddyfile` redirects `http://homelab` → HTTPS and imports `/etc/caddy/conf.d/*.caddy` at top level. Each site snippet defines its own hostname and uses `tls internal`.
 
-**Unit:** Root, no `DynamicUser`. **`EnvironmentFile=-/etc/environment`** for the XDG quartet; **`ExecStart`/`ExecReload`** use **`/root/.local/bin/mise exec caddy -- caddy …`** (activate the installed tool by name; systemd’s PATH does not include mise). PKI under **`$XDG_DATA_HOME/caddy/pki/authorities/local/`**.
+**Unit:** Root, no `DynamicUser`. **`EnvironmentFile=-/etc/environment`** for the XDG quartet; **`ExecStart`/`ExecReload`** use **`/root/.local/bin/mise exec caddy -- caddy …`** (activate the installed tool by name; systemd’s PATH does not include mise). Admin API listens on **`unix//run/caddy/admin.sock`** (`RuntimeDirectory=caddy`, `RuntimeDirectoryMode=0700`) instead of `127.0.0.1:2019` so containers on `network_mode: host` cannot reach it. PKI under **`$XDG_DATA_HOME/caddy/pki/authorities/local/`**.
 
 ## Deploy / reload
 

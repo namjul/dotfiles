@@ -10,8 +10,10 @@ StartLimitIntervalSec=0
 Type=notify
 Environment=HOME=/root
 EnvironmentFile=-/etc/environment
+RuntimeDirectory=caddy
+RuntimeDirectoryMode=0700
 ExecStart=/root/.local/bin/mise exec caddy -- caddy run --environ --config /etc/caddy/Caddyfile
-ExecReload=/root/.local/bin/mise exec caddy -- caddy reload --force --config /etc/caddy/Caddyfile
+ExecReload=/root/.local/bin/mise exec caddy -- caddy reload --force --address unix//run/caddy/admin.sock --config /etc/caddy/Caddyfile
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=5s
