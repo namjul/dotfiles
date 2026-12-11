@@ -47,14 +47,6 @@ export RIPGREP_CONFIG_PATH="$HOME/.config/ripgrep/.ripgreprc"
 # neovide
 export NEOVIDE_MULTIGRID="true"
 
-# For now, requires a manual `cargo build --release`.
-export SHELLBOT="$HOME/.local/share/nvim/site/pack/deps/opt/shellbot/target/release/shellbot $HOME/.config/shellbot/prompt"
-export SHELLBOT_PROMPT='
-  You are a helpful assistant who provides brief explanations and short code
-  snippets for technologies like TypeScript, JavaScript, Rust, HTML, CSS, Bash, Go and Lua. Your user is an expert programmer,
-  so you should be concise. You do not show lengthy steps or setup instructions.
-'
-
 export KUBECONFIG="$HOME/.kube/config"
 export GHQ_ROOT="$HOME/code/ghq"
 

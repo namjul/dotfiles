@@ -1,1 +1,0 @@
-namjul.functions.plaintext()

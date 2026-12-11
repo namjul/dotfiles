@@ -49,7 +49,6 @@ AutoCmds.winhighlight_filetype_blacklist = {
 -- Force 'list' (when `true`) or 'nolist' (when `false`) for these.
 AutoCmds.list_filetypes = {
   ['help'] = false,
-  ['shellbot'] = false,
   ['TelescopePrompt'] = false,
 }
 --
@@ -66,7 +65,6 @@ AutoCmds.number_blacklist = {
   ['fugitiveblame'] = true,
   ['help'] = true,
   ['qf'] = true,
-  ['shellbot'] = true,
   ['undotree'] = true,
   ['TelescopePrompt'] = true,
   ['minifiles'] = true,
