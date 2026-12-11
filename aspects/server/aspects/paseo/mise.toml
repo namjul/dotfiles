@@ -1,5 +1,7 @@
 # Loaded via aspects/server/.mise/conf.d/paseo -> this folder (config_root).
-# Remote-only [tools] live in mise.homelab.toml (loaded via --remote-env homelab).
+
+[vars]
+PASEO_VERSION = "latest"
 
 [bootstrap.files."/etc/caddy/conf.d/paseo.caddy"]
 source = "caddyfile"
@@ -9,77 +11,47 @@ template = true
 source = "health.yaml"
 template = true
 
+[bootstrap.files."/root/.config/paseo/compose/compose.yaml"]
+source = "compose.yaml"
+
+[bootstrap.files."/root/.config/paseo/compose/Dockerfile"]
+source = "Dockerfile"
+
 [bootstrap.directories."/root/.config/paseo"]
 mode = "0700"
 
-[bootstrap.directories."/root/.local/share/paseo"]
-mode = "0750"
-
-[bootstrap.directories."/root/.local/share/paseo/home"]
-mode = "0750"
-
-[bootstrap.directories."/root/.local/share/paseo/workspace"]
-mode = "0750"
-
-[bootstrap.directories."/root/.local/share/paseo/proxy-ca"]
+[bootstrap.directories."/root/.config/paseo/compose"]
 mode = "0755"
 
-[bootstrap.files."/root/.config/paseo/nono-profile.jsonc"]
-source = "nono-profile.jsonc"
-mode = "0600"
-notify = ["paseo-proxy"]
+[bootstrap.directories."/root/.local/share/paseo"]
+group = "homelab"
+mode = "2770"
 
-[bootstrap.files."/root/.config/paseo/setup-proxy-ca.sh"]
-source = "setup-proxy-ca.sh"
-mode = "0700"
-notify = ["paseo-proxy"]
+[bootstrap.directories."/root/.local/share/paseo/home"]
+group = "homelab"
+mode = "2770"
 
-[bootstrap.files."/root/.config/paseo/proxy.env"]
+[bootstrap.directories."/root/.local/share/paseo/workspace"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.files."/root/.config/paseo/compose.env"]
 template = true
 mode = "0600"
-notify = ["paseo-proxy"]
 content = """
-NONO_PROXY_PASS={{ exec(command='d=/root/.config/paseo; f="$d/proxy-pass"; mkdir -p "$d"; chmod 700 "$d"; [ -s "$f" ] || (umask 077; head -c 24 /dev/urandom | base64 -w0 | tr -d "/+=" > "$f"); tr -d "[:space:]" < "$f"') }}
-"""
-
-[bootstrap.files."/root/.config/paseo/paseo.env"]
-template = true
-mode = "0600"
-notify = ["paseo"]
-content = """
-PASEO_HOME={{ vars.XDG_DATA_HOME }}/paseo/home
-PASEO_LISTEN=127.0.0.1:6767
+XDG_CONFIG_HOME={{ vars.XDG_CONFIG_HOME }}
+XDG_DATA_HOME={{ vars.XDG_DATA_HOME }}
+HOMELAB_GID={{ exec(command='getent group homelab | cut -d: -f3') }}
+PASEO_VERSION={{ vars.PASEO_VERSION }}
 PASEO_HOSTNAMES=paseo.{{ vars.DNS_DOMAIN }}
-PASEO_WEB_UI_ENABLED=true
-PASEO_PASSWORD={{ exec(command='d=/root/.local/share/paseo; f="$d/password"; mkdir -p "$d"; [ -s "$f" ] || (umask 077; head -c 24 /dev/urandom | base64 -w0 | tr -d "/+=" > "$f"); tr -d "[:space:]" < "$f"') }}
-XDG_CACHE_HOME={{ vars.XDG_DATA_HOME }}/paseo/home/cache
-XDG_STATE_HOME={{ vars.XDG_DATA_HOME }}/paseo/home/state
-HTTP_PROXY=http://nono:{{ exec(command='d=/root/.config/paseo; f="$d/proxy-pass"; mkdir -p "$d"; chmod 700 "$d"; [ -s "$f" ] || (umask 077; head -c 24 /dev/urandom | base64 -w0 | tr -d "/+=" > "$f"); tr -d "[:space:]" < "$f"') }}@127.0.0.1:6768
-HTTPS_PROXY=http://nono:{{ exec(command='d=/root/.config/paseo; f="$d/proxy-pass"; mkdir -p "$d"; chmod 700 "$d"; [ -s "$f" ] || (umask 077; head -c 24 /dev/urandom | base64 -w0 | tr -d "/+=" > "$f"); tr -d "[:space:]" < "$f"') }}@127.0.0.1:6768
-NO_PROXY=localhost,127.0.0.1,::1
-NODE_EXTRA_CA_CERTS={{ vars.XDG_DATA_HOME }}/paseo/proxy-ca/ca.crt
-SSL_CERT_FILE={{ vars.XDG_DATA_HOME }}/paseo/proxy-ca/bundle.crt
-CURL_CA_BUNDLE={{ vars.XDG_DATA_HOME }}/paseo/proxy-ca/bundle.crt
-REQUESTS_CA_BUNDLE={{ vars.XDG_DATA_HOME }}/paseo/proxy-ca/bundle.crt
-OPENROUTER_API_KEY=proxied
-KAGI_API_TOKEN=proxied
-XAI_API_KEY=proxied
 """
 
-[bootstrap.files."/etc/systemd/system/paseo-proxy.service"]
-source = "paseo-proxy.service"
-notify = ["paseo-proxy"]
-
-[bootstrap.files."/etc/systemd/system/paseo.service"]
-source = "paseo.service"
-notify = ["paseo"]
-
-[bootstrap.services.paseo-proxy]
+[bootstrap.compose.paseo]
+project_dir = "/root/.config/paseo/compose"
+files = ["compose.yaml"]
+env_files = ["/root/.config/paseo/compose.env"]
+project_name = "paseo"
 state = "running"
-enabled = true
-on_change = "restart"
-
-[bootstrap.services.paseo]
-state = "running"
-enabled = true
-on_change = "restart"
+build = "always"
+remove_orphans = true
+depends_on = ["service:docker"]

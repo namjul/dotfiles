@@ -1,0 +1,38 @@
+services:
+  paseo:
+    container_name: paseo
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        PASEO_VERSION: "${PASEO_VERSION:?}"
+    ports:
+      - "127.0.0.1:6767:6767"
+    group_add:
+      - "${HOMELAB_GID:?}"
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - path: ${XDG_CONFIG_HOME}/paseo/secrets.env
+        required: false
+    environment:
+      PASEO_HOSTNAMES: "${PASEO_HOSTNAMES:?}"
+      PASEO_WEB_UI_ENABLED: "true"
+    volumes:
+      - ${XDG_DATA_HOME}/paseo/home:/home/paseo
+      - ${XDG_DATA_HOME}/paseo/workspace:/workspace
+    healthcheck:
+      test: ["CMD-SHELL", "node -e 'fetch(\"http://127.0.0.1:6767/api/health\").then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
