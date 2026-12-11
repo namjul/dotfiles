@@ -1,0 +1,7 @@
+endpoints:
+  - name: opencloud
+    group: homelab
+    url: "https://opencloud.{{ vars.DNS_DOMAIN }}/config.json"
+    interval: 60s
+    conditions:
+      - "[STATUS] == 200"

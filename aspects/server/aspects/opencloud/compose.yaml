@@ -1,0 +1,29 @@
+services:
+  opencloud:
+    container_name: opencloud
+    image: docker.io/opencloudeu/opencloud:${OPENCLOUD_VERSION:?}
+    user: "1000:${HOMELAB_GID:?}"
+    entrypoint:
+      - /bin/sh
+    command:
+      - "-c"
+      - "opencloud init || true; exec opencloud server"
+    ports:
+      - "127.0.0.1:9200:9200"
+    dns:
+      - "${DNS_SERVER_IP:?}"
+    env_file:
+      - path: ${XDG_CONFIG_HOME}/opencloud/secrets.env
+        required: false
+    environment:
+      OC_URL: "${OC_URL:?}"
+      OC_INSECURE: "false"
+      PROXY_TLS: "false"
+      IDM_CREATE_DEMO_USERS: "false"
+      SSL_CERT_DIR: /etc/ssl/certs:/etc/ssl/caddy
+      CADDY_ROOT_CA_SHA256: "${CADDY_ROOT_CA_SHA256}"
+    volumes:
+      - ${XDG_DATA_HOME}/opencloud/config:/etc/opencloud
+      - ${XDG_DATA_HOME}/opencloud/data:/var/lib/opencloud
+      - ${XDG_CONFIG_HOME}/opencloud/caddy-root.crt:/etc/ssl/caddy/root.crt:ro
+    restart: unless-stopped

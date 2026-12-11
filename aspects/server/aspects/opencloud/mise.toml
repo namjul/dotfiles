@@ -1,0 +1,63 @@
+# Loaded via aspects/server/.mise/conf.d/opencloud -> this folder (config_root).
+
+[vars]
+OPENCLOUD_VERSION = "9.1.2"
+
+[bootstrap.files."/etc/caddy/conf.d/opencloud.caddy"]
+source = "caddyfile"
+template = true
+
+[bootstrap.files."/root/.config/health/config/opencloud.yaml"]
+source = "health.yaml"
+template = true
+
+[bootstrap.files."/root/.config/opencloud/compose/compose.yaml"]
+source = "compose.yaml"
+
+[bootstrap.directories."/root/.config/opencloud"]
+mode = "0700"
+
+[bootstrap.directories."/root/.config/opencloud/compose"]
+mode = "0755"
+
+[bootstrap.directories."/root/.local/share/opencloud"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.directories."/root/.local/share/opencloud/config"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.directories."/root/.local/share/opencloud/data"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.files."/root/.config/opencloud/caddy-root.crt"]
+template = true
+group = "homelab"
+mode = "0640"
+content = """
+{{ exec(command='cat /root/.local/share/caddy/pki/authorities/local/root.crt 2>/dev/null || true') }}
+"""
+
+[bootstrap.files."/root/.config/opencloud/compose.env"]
+template = true
+mode = "0600"
+content = """
+XDG_CONFIG_HOME={{ vars.XDG_CONFIG_HOME }}
+XDG_DATA_HOME={{ vars.XDG_DATA_HOME }}
+HOMELAB_GID={{ exec(command='getent group homelab | cut -d: -f3') }}
+DNS_SERVER_IP={{ vars.DNS_SERVER_IP }}
+OPENCLOUD_VERSION={{ vars.OPENCLOUD_VERSION }}
+OC_URL=https://opencloud.{{ vars.DNS_DOMAIN }}
+CADDY_ROOT_CA_SHA256={{ exec(command='sha256sum /root/.local/share/caddy/pki/authorities/local/root.crt 2>/dev/null | cut -d" " -f1') }}
+"""
+
+[bootstrap.compose.opencloud]
+project_dir = "/root/.config/opencloud/compose"
+files = ["compose.yaml"]
+env_files = ["/root/.config/opencloud/compose.env"]
+project_name = "opencloud"
+state = "running"
+remove_orphans = true
+depends_on = ["service:docker", "service:caddy"]

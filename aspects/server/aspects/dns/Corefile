@@ -12,6 +12,7 @@
 		{{ vars.DNS_SERVER_IP }} beszel.{{ vars.DNS_DOMAIN }}
 		{{ vars.DNS_SERVER_IP }} paseo.{{ vars.DNS_DOMAIN }}
 		{{ vars.DNS_SERVER_IP }} zigbee.{{ vars.DNS_DOMAIN }}
+		{{ vars.DNS_SERVER_IP }} opencloud.{{ vars.DNS_DOMAIN }}
 		fallthrough
 	}
 
