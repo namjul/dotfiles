@@ -24,5 +24,64 @@
       "$HOME/.pi/agent/models.json",
       "$HOME/.pi/agent/mcp.json"
     ]
+  },
+  "network": {
+    "credentials": [
+      "openrouter",
+      "kagi",
+      "xai"
+    ],
+    "custom_credentials": {
+      "openrouter": {
+        "upstream": "https://openrouter.ai",
+        "credential_key": "cmd://openrouter",
+        "inject_header": "Authorization",
+        "credential_format": "Bearer {}",
+        "env_var": "OPENROUTER_API_KEY",
+        "endpoint_rules": [
+          { "method": "POST", "path": "/api/v1/chat/completions" },
+          { "method": "GET", "path": "/api/v1/models" }
+        ]
+      },
+      "kagi": {
+        "upstream": "https://kagi.com",
+        "credential_key": "cmd://kagi",
+        "inject_header": "Authorization",
+        "credential_format": "Bearer {}",
+        "env_var": "KAGI_API_TOKEN",
+        "endpoint_rules": [
+          { "method": "POST", "path": "/api/v1/search" }
+        ]
+      },
+      "xai": {
+        "upstream": "https://api.x.ai",
+        "credential_key": "cmd://xai",
+        "inject_header": "Authorization",
+        "credential_format": "Bearer {}",
+        "env_var": "XAI_API_KEY",
+        "endpoint_rules": [
+          { "method": "POST", "path": "/api/v1/chat/completions" },
+          { "method": "POST", "path": "/api/v1/responses" },
+          { "method": "GET", "path": "/api/v1/models" }
+        ]
+      }
+    }
+  },
+  "credential_capture": {
+    "openrouter": {
+      "command": ["sh", "-c", "exec fnox --age-key-file \"$HOME/.config/age/key.txt\" get \"$1\"", "_", "OPENROUTER_API_KEY"],
+      "timeout_secs": 5,
+      "cache_ttl_secs": 3600
+    },
+    "kagi": {
+      "command": ["sh", "-c", "exec fnox --age-key-file \"$HOME/.config/age/key.txt\" get \"$1\"", "_", "KAGI_API_TOKEN"],
+      "timeout_secs": 5,
+      "cache_ttl_secs": 3600
+    },
+    "xai": {
+      "command": ["sh", "-c", "exec fnox --age-key-file \"$HOME/.config/age/key.txt\" get \"$1\"", "_", "XAI_API_KEY"],
+      "timeout_secs": 5,
+      "cache_ttl_secs": 3600
+    }
   }
 }
