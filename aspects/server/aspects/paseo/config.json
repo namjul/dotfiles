@@ -1,0 +1,5 @@
+{
+  "daemon": {
+    "appendSystemPrompt": "Use mise (mise use, mise install, mise exec) as the primary way to install and run language runtimes and CLI tools."
+  }
+}

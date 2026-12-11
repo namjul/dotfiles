@@ -8,16 +8,9 @@ services:
         PASEO_VERSION: "${PASEO_VERSION:?}"
     ports:
       - "127.0.0.1:6767:6767"
-    group_add:
-      - "${HOMELAB_GID:?}"
+    user: "1000:${HOMELAB_GID:?}"
     cap_drop:
       - ALL
-    cap_add:
-      - CHOWN
-      - DAC_OVERRIDE
-      - FOWNER
-      - SETGID
-      - SETUID
     security_opt:
       - no-new-privileges:true
     env_file:

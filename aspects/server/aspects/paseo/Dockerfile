@@ -1,7 +1,9 @@
 ARG PASEO_VERSION=latest
 FROM ghcr.io/getpaseo/paseo:${PASEO_VERSION}
 
-# Keep USER root so the base entrypoint can chown /home/paseo and /workspace before dropping to paseo.
 USER root
 RUN npm install -g @earendil-works/pi-coding-agent \
- && curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir /usr/local/bin
+ && curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir /usr/local/bin \
+ && curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise sh
+
+ENV PATH="/home/paseo/.local/share/mise/shims:${PATH}"
