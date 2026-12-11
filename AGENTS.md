@@ -27,7 +27,7 @@ Do not assume this working tree lives at `~/.dotfiles` (or any other fixed home 
 - `nvim` — Neovim configuration
 - `server` — Remote VPS provisioning (hobl.at)
 - `shell` — Set user shell to fish
-- `ssh` — SSH config (linked from the aspect’s plaintext) and key material extracted from `key.yml`
+- `ssh` — SSH config (copied from the aspect's plaintext) and key material extracted from `key.yml`
 - `systemd` — systemd user unit management
 
 ## Routing

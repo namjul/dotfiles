@@ -25,7 +25,7 @@ async function ensureSshDir(): Promise<void> {
   }
 }
 
-/** Install ~/.ssh/config by linking the aspect’s plaintext, when decrypted. */
+/** Install ~/.ssh/config by copying the aspect's plaintext, when decrypted. */
 async function installConfig(): Promise<void> {
   if ((await stat(configSource)) === null) {
     console.log("skip: .ssh/config (not decrypted; run wage decrypt)");
@@ -34,9 +34,10 @@ async function installConfig(): Promise<void> {
 
   const result = await file({
     force: true,
+    mode: "0600",
     path: configTarget,
     src: configSource,
-    state: "link",
+    state: "copy",
   });
 
   if (!result.ok) {
