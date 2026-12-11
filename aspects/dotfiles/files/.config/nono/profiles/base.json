@@ -29,6 +29,7 @@
       "$HOME/.local/share/aube"
     ],
     "read": [
+      "/proc",
       "$HOME/.config/ripgrep"
     ],
     "read_file": [

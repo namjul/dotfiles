@@ -21,8 +21,6 @@ function sandbox
     set target_cmd fish --no-config
   end
 
-  echo sandbox: masked $SANDBOX_BLOCKED_FOLDERS
-
   set -l tmpfs_args
   for folder in (string split : $SANDBOX_BLOCKED_FOLDERS)
     set -a tmpfs_args --tmpfs $folder
@@ -36,11 +34,25 @@ function sandbox
     end
   end
 
+  # Mask decrypted wage plaintexts in the current repo so --allow-cwd cannot read them.
+  set -l wage_root (git rev-parse --show-toplevel 2>/dev/null; or echo $PWD)
+  if test -f "$wage_root/.wage.config"
+    for line in (cat "$wage_root/.wage.config")
+      set line (string trim -- $line)
+      if test -z "$line"; or string match -qr '^(#|[A-Z_]+=)' -- $line
+        continue
+      end
+      if test -f "$wage_root/$line"
+        set -a tmpfs_args --ro-bind /dev/null "$wage_root/$line"
+      end
+    end
+  end
+
   bwrap --dev-bind / / \
-        --proc /proc \
         $tmpfs_args \
-        --unshare-all \
-        --share-net \
+        --unshare-ipc \
+        --unshare-uts \
+        --unshare-cgroup-try \
         --die-with-parent \
         -- \
         (mise -C $HOME which nono) run --silent --no-diagnostics --profile $profile --allow-cwd -- $target_cmd

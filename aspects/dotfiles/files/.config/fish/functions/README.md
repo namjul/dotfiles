@@ -62,7 +62,7 @@ This page is a 1:1 index of the functions you own here. Extra functions defined 
 | `reload.fish` | `reload` | `source ~/.config/fish/config.fish` |
 | `repos.fish` | `repos` | `git status` for every repo in the current folder |
 | `s.fish` | `s` | Copy cwd or a path to the clipboard (`~`-prefixed) |
-| `sandbox.fish` | `sandbox` | `bwrap` + `nono` (`--profile <name>`, default `base`): tmpfs over `$SANDBOX_BLOCKED_FOLDERS` and host agent/keyring sockets |
+| `sandbox.fish` | `sandbox` | `bwrap` + `nono` (`--profile <name>`, default `base`): masks `$SANDBOX_BLOCKED_FOLDERS`, host agent/keyring sockets, and `.wage.config` plaintexts |
 | `sff.fish` | `sff` | Newest-first files through `ff`, then `scp` to `$argv[1]` |
 | `t.fish` | `t` | `tmux attach`, or `tmux new -s Work` |
 | `tdl.fish` | `tdl` | Tmux layout: `$EDITOR .`, AI pane(s), terminal strip |
