@@ -1,0 +1,26 @@
+{
+  "extends": "base",
+  "meta": {
+    "name": "agy",
+    "description": "Antigravity CLI sandbox"
+  },
+  "workdir": {
+    "access": "readwrite"
+  },
+  "filesystem": {
+    "allow": [
+      "$HOME/.gemini",
+      "$HOME/.config/antigravity"
+    ],
+    "allow_file": [
+      "/dev/ptmx"
+    ],
+    "read": [
+      "$HOME/.agents/skills"
+    ],
+    "read_file": [
+      "$HOME/.gemini/AGENTS.md",
+      "$HOME/.gemini/config/skills.json"
+    ]
+  }
+}

@@ -22,6 +22,7 @@ This page is a 1:1 index of the functions you own here. Extra functions defined 
 | File | Function(s) | What it does |
 |---|---|---|
 | `_fzf_git_helpers.fish` | `is_in_git_repo`, `fzf-down` | Shared helpers for `gf`/`gb`/`gt`/`gc`/`gr` |
+| `agy.fish` | `agy` | Run `agy` inside `sandbox --profile agy` |
 | `cd.fish` | `cd` | Alias to `zd` (zoxide when the arg is not a real path) |
 | `compress.fish` | `compress` | `tar -czf <dir>.tar.gz <dir>` |
 | `decompress.fish` | `decompress` | `tar -xzf` |
