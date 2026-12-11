@@ -1,4 +1,4 @@
 # Loaded on homelab via `mise bootstrap remote --remote-env homelab`.
 
 [dotfiles]
-"~/.local/share/paseo/home/.paseo/config.json/paseo" = { source = "config.json", merge = true }
+"~/.local/share/paseo/.paseo/config.json/paseo" = { source = "config.json", merge = true }

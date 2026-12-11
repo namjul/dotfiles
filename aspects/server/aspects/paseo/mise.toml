@@ -27,13 +27,18 @@ mode = "0755"
 group = "homelab"
 mode = "2770"
 
-[bootstrap.directories."/root/.local/share/paseo/home"]
+[bootstrap.directories."/root/.local/share/paseo/.config"]
 group = "homelab"
 mode = "2770"
 
-[bootstrap.directories."/root/.local/share/paseo/workspace"]
+[bootstrap.directories."/root/.local/share/paseo/.config/mise"]
 group = "homelab"
 mode = "2770"
+
+[bootstrap.files."/root/.local/share/paseo/.config/mise/config.toml"]
+source = "mise-config.toml"
+group = "homelab"
+mode = "0640"
 
 [bootstrap.files."/root/.config/paseo/compose.env"]
 template = true

@@ -1,5 +1,5 @@
 {
   "daemon": {
-    "appendSystemPrompt": "Use mise (mise use, mise install, mise exec) as the primary way to install and run language runtimes and CLI tools."
+    "appendSystemPrompt": "Use mise (mise use, mise install, mise exec) as the primary way to install and run language runtimes and CLI tools. Bind dev servers to 0.0.0.0 and accept requests for .homelab.xyz and .trycloudflare.com Host headers so previews work over Tailscale and tunnels."
   }
 }

@@ -1,0 +1,5 @@
+[tools]
+"npm:@earendil-works/pi-coding-agent" = "latest"
+agy = "latest"
+cloudflared = "latest"
+gh = "latest"
