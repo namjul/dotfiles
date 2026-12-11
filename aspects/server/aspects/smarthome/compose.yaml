@@ -1,0 +1,51 @@
+services:
+  mosquitto:
+    container_name: mosquitto
+    image: docker.io/library/eclipse-mosquitto:${MOSQUITTO_VERSION:?}
+    ports:
+      - "127.0.0.1:1883:1883"
+      - "${DNS_SERVER_IP:?}:1883:1883"
+    group_add:
+      - "${HOMELAB_GID:?}"
+    environment:
+      MOSQUITTO_CONF_SHA256: "${MOSQUITTO_CONF_SHA256}"
+    volumes:
+      - ${XDG_CONFIG_HOME}/smarthome/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ${XDG_DATA_HOME}/smarthome/mosquitto/data:/mosquitto/data
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_sub -h 127.0.0.1 -p 1883 -t '$$SYS/broker/version' -C 1 -W 3 >/dev/null 2>&1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+  zigbee2mqtt:
+    container_name: zigbee2mqtt
+    image: ghcr.io/koenkk/zigbee2mqtt:${ZIGBEE2MQTT_VERSION:?}
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8092:8080"
+    group_add:
+      - "${HOMELAB_GID:?}"
+    devices:
+      - "${ZIGBEE_DEVICE:?No Zigbee USB device detected; plug in the coordinator or set ZIGBEE_DEVICE in mise.toml}:/dev/ttyACM0"
+    environment:
+      TZ: "${SMARTHOME_TZ:?}"
+      ZIGBEE2MQTT_CONFIG_MQTT_SERVER: "mqtt://mosquitto:1883"
+      ZIGBEE2MQTT_CONFIG_FRONTEND_ENABLED: "true"
+      ZIGBEE2MQTT_CONFIG_FRONTEND_PORT: "8080"
+      ZIGBEE2MQTT_CONFIG_FRONTEND_URL: "${ZIGBEE2MQTT_FRONTEND_URL:?}"
+      ZIGBEE2MQTT_CONFIG_SERIAL_PORT: "/dev/ttyACM0"
+    volumes:
+      - ${XDG_DATA_HOME}/smarthome/zigbee2mqtt:/app/data
+      - /run/udev:/run/udev:ro
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+    restart: unless-stopped

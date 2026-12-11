@@ -1,0 +1,14 @@
+endpoints:
+  - name: zigbee2mqtt
+    group: homelab
+    url: "https://zigbee.{{ vars.DNS_DOMAIN }}/"
+    interval: 60s
+    conditions:
+      - "[STATUS] == 200"
+
+  - name: mosquitto
+    group: homelab
+    url: "tcp://{{ vars.DNS_SERVER_IP }}:1883"
+    interval: 60s
+    conditions:
+      - "[CONNECTED] == true"

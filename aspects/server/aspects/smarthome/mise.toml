@@ -1,0 +1,70 @@
+# Loaded via aspects/server/.mise/conf.d/smarthome → this folder (config_root).
+
+[vars]
+ZIGBEE2MQTT_VERSION = "2.14.4"
+MOSQUITTO_VERSION = "2.1.4-alpine"
+ZIGBEE_DEVICE = "auto"
+SMARTHOME_TZ = "Europe/Vienna"
+
+[bootstrap.files."/etc/caddy/conf.d/smarthome.caddy"]
+source = "caddyfile"
+template = true
+
+[bootstrap.files."/root/.config/health/config/smarthome.yaml"]
+source = "health.yaml"
+template = true
+
+[bootstrap.files."/root/.config/smarthome/compose/compose.yaml"]
+source = "compose.yaml"
+
+[bootstrap.files."/root/.config/smarthome/mosquitto/mosquitto.conf"]
+source = "mosquitto.conf"
+mode = "0644"
+
+[bootstrap.directories."/root/.config/smarthome/compose"]
+mode = "0755"
+
+[bootstrap.directories."/root/.config/smarthome/mosquitto"]
+mode = "0755"
+
+[bootstrap.directories."/root/.local/share/smarthome"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.directories."/root/.local/share/smarthome/mosquitto"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.directories."/root/.local/share/smarthome/mosquitto/data"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.directories."/root/.local/share/smarthome/zigbee2mqtt"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.files."/root/.config/smarthome/compose.env"]
+template = true
+group = "homelab"
+mode = "0640"
+content = """
+XDG_CONFIG_HOME={{ vars.XDG_CONFIG_HOME }}
+XDG_DATA_HOME={{ vars.XDG_DATA_HOME }}
+HOMELAB_GID={{ exec(command='getent group homelab | cut -d: -f3') }}
+DNS_SERVER_IP={{ vars.DNS_SERVER_IP }}
+ZIGBEE2MQTT_VERSION={{ vars.ZIGBEE2MQTT_VERSION }}
+MOSQUITTO_VERSION={{ vars.MOSQUITTO_VERSION }}
+SMARTHOME_TZ={{ vars.SMARTHOME_TZ }}
+ZIGBEE2MQTT_FRONTEND_URL=https://zigbee.{{ vars.DNS_DOMAIN }}
+ZIGBEE_DEVICE={% if vars.ZIGBEE_DEVICE == "auto" %}{{ exec(command='dev=$(find /dev/serial/by-id -maxdepth 1 -type l 2>/dev/null | sort | head -n 1); if [ -n "$dev" ]; then printf "%s" "$dev"; elif [ -e /dev/ttyACM0 ]; then printf "/dev/ttyACM0"; elif [ -e /dev/ttyUSB0 ]; then printf "/dev/ttyUSB0"; fi') }}{% else %}{{ vars.ZIGBEE_DEVICE }}{% endif %}
+MOSQUITTO_CONF_SHA256={{ exec(command='sha256sum /root/.config/smarthome/mosquitto/mosquitto.conf 2>/dev/null | cut -d" " -f1') }}
+"""
+
+[bootstrap.compose.smarthome]
+project_dir = "/root/.config/smarthome/compose"
+files = ["compose.yaml"]
+env_files = ["/root/.config/smarthome/compose.env"]
+project_name = "smarthome"
+state = "running"
+remove_orphans = true
+depends_on = ["service:docker"]

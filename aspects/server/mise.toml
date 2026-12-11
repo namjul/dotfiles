@@ -176,6 +176,12 @@ protocol = "tcp"
 action = "allow"
 
 [[bootstrap.linux.firewall.rules]]
+name = "mqtt"
+port = 1883
+protocol = "tcp"
+action = "allow"
+
+[[bootstrap.linux.firewall.rules]]
 name = "tailscale-dev-tcp"
 interface = "tailscale0"
 port = "1024:65535"
