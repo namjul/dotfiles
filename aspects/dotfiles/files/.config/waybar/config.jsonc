@@ -72,6 +72,9 @@
     "format-wifi": " {icon} ",
     "format-ethernet": " {icon} ",
     "format-disconnected": " 󰤭 ",
+    "tooltip-format-wifi": "{essid} ({signalStrength}%)",
+    "tooltip-format-ethernet": "{ifname} ({ipaddr})",
+    "tooltip-format-disconnected": "Disconnected",
     "format-icons": {
       "wifi": ["󰤯", "󰤟", "󰤢", "󰤥", "󰤨"],
       "ethernet": "󰈀"
