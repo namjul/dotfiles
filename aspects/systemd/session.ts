@@ -13,6 +13,7 @@ const userFiles = [
   ".config/systemd/user/udiskie.service",
   ".config/systemd/user/swayosd-server.service",
   ".config/systemd/user/niri-idle.service",
+  ".config/systemd/user/screenshot-watch.service",
   ".config/systemd/user/swaybg.service",
   ".config/systemd/user/kanshi.service",
   ".local/bin/gammastep-session",
@@ -134,6 +135,7 @@ if (when("arch")) {
     "waybar.service",
     "swaybg.service",
     "niri-idle.service",
+    "screenshot-watch.service",
     "kanshi.service",
   ];
 

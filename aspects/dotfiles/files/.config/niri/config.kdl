@@ -358,9 +358,12 @@ binds {
     Super+Ctrl+Alt+L allow-inhibiting=false hotkey-overlay-title="Lock: swaylock" { spawn "swaylock" "-f"; }
 
     // ── Screenshots ──────────────────────────────────────────────
-    Print { spawn "capture-screenshot"; }
-    Mod+Shift+S { spawn "capture-screenshot"; }
-    Mod+Shift+Ctrl+S { spawn "capture-screenshot" "fullscreen"; }
+    // niri writes to screenshot-path and copies to the clipboard itself;
+    // screenshot-watch adds the notification that opens satty on click.
+    Print { screenshot; }
+    Mod+Shift+S { screenshot; }
+    Mod+Shift+Ctrl+S { screenshot-screen; }
+    Mod+Alt+S { screenshot-window; }
 
     // ── Move: workspace → monitor ──────────────────────────────────
     Mod+Ctrl+Up { move-workspace-to-monitor-up; }

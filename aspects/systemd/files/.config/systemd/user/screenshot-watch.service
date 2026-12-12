@@ -1,0 +1,13 @@
+[Unit]
+Description=Screenshot click-to-edit notifications for niri
+PartOf=wayland-wm@niri.service
+After=wayland-wm@niri.service
+Requisite=wayland-wm@niri.service
+
+[Service]
+ExecStart=%h/.local/bin/screenshot-watch
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=wayland-wm@niri.service

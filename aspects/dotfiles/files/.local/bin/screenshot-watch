@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Watch niri for captures and offer click-to-edit for each saved screenshot.
+#
+# niri writes the file itself (screenshot-path) and announces every capture with
+# a notification that has no actions, so this listener supplies the actionable
+# one. Copy-only captures (Ctrl+C, write-to-disk=false) save no path and are
+# skipped.
+set -uo pipefail
+
+self_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+if ! command -v niri >/dev/null; then
+  printf 'screenshot-watch: niri not found\n' >&2
+  exit 1
+fi
+
+edit() {
+  if command -v screenshot-edit >/dev/null 2>&1; then
+    screenshot-edit "$1"
+  else
+    "$self_dir/screenshot-edit" "$1"
+  fi
+}
+
+trap 'exit 0' INT TERM
+
+while :; do
+  niri msg event-stream 2>/dev/null | while IFS= read -r line; do
+    case $line in
+      "Screenshot captured: "*" saved to "*) ;;
+      *) continue ;;
+    esac
+
+    path="${line##* saved to }"
+    [[ -f $path ]] || continue
+
+    # One prompt per capture; the edit waits on the notification, so it runs in
+    # the background and never blocks the event stream.
+    edit "$path" &
+  done
+  sleep 1
+done

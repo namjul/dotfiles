@@ -10,3 +10,8 @@ invisible=true
 
 [mode=do-not-disturb app-name=notify-send]
 invisible=false
+
+# niri announces every capture without actions; screenshot-watch sends the
+# notification that carries the Edit action.
+[app-name=niri summary="Screenshot captured"]
+invisible=true

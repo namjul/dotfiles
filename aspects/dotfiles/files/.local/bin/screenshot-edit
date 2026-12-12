@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Open a captured screenshot in satty.
+#
+# Default asks first: a notification with an Edit action, because most captures
+# are pasted straight from the clipboard without annotation. `--now` skips the
+# prompt. niri copies every capture to the clipboard already, so satty only has
+# to rewrite the file and re-copy the annotated version.
+set -euo pipefail
+
+SCREENSHOT_EDITOR="${SCREENSHOT_EDITOR:-satty}"
+
+die() {
+  notify-send "Screenshot edit failed" "$*" -u critical 2>/dev/null || true
+  printf 'screenshot-edit: %s\n' "$*" >&2
+  exit 1
+}
+
+open_editor() {
+  local file="$1"
+
+  if [[ $SCREENSHOT_EDITOR == "satty" ]]; then
+    command -v satty >/dev/null || die "satty not installed (mise r aur:packages)"
+    satty --filename "$file" \
+      --output-filename "$file" \
+      --actions-on-enter save-to-clipboard \
+      --save-after-copy \
+      --copy-command 'wl-copy'
+  else
+    command -v "$SCREENSHOT_EDITOR" >/dev/null || die "$SCREENSHOT_EDITOR not installed"
+    "$SCREENSHOT_EDITOR" "$file"
+  fi
+}
+
+mode=ask
+case "${1:-}" in
+  --now) mode=now; shift ;;
+  -h | --help)
+    printf 'usage: screenshot-edit [--now] <file>\n' >&2
+    exit 2
+    ;;
+esac
+
+[[ $# -ge 1 ]] || {
+  printf 'usage: screenshot-edit [--now] <file>\n' >&2
+  exit 2
+}
+
+file="$1"
+
+# niri's ScreenshotCaptured event can arrive as the file is still being written.
+for _ in $(seq 1 20); do
+  [[ -s $file ]] && break
+  sleep 0.05
+done
+[[ -f $file ]] || die "no screenshot at $file"
+
+if [[ $mode == now ]]; then
+  open_editor "$file"
+  exit 0
+fi
+
+action=$(notify-send \
+  "Screenshot saved" \
+  "$(basename "$file") - click to edit" \
+  -t 0 \
+  -i "$file" \
+  -A "default=Edit" \
+  -h string:x-canonical-private-synchronous:screenshot)
+
+[[ $action == "default" ]] || exit 0
+open_editor "$file"

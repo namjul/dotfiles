@@ -118,6 +118,8 @@ variables(({ identity }) => ({
     ".local/bin/webapp-handler-gmail",
     ".local/bin/nvim-open",
     ".local/bin/nvim-ctrl.sh",
+    ".local/bin/screenshot-edit",
+    ".local/bin/screenshot-watch",
     ".config/ghostty",
     ".config/imv",
     ".config/mpv",
