@@ -31,7 +31,7 @@ rules:
       - After the switch, `~/.config/chromium-flags.conf` (from `aspects/dotfiles/templates/.config/chromium-flags.conf.tmpl`) is still the flags file. The Arch package uses foutrelis chromium-launcher v8, which reads `/etc/chromium-flags.conf` then that user path. Ozone/Wayland, touchpad history, and `--load-extension` into `~/.local/share/chromium/extensions/...` stay as written. No `ungoogled-chromium-flags.conf`.
   - rule: First slice is the running system plus repo files that already treat desktop Chromium as the default
     examples:
-      - In scope: `mimeapps.list`, `aspects/aur/packages` (`chromium` → `ungoogled-chromium-bin` at retarget), wofi spec wording if the installed names differ. Out of scope: `docs/plans/2026-08-28-offline-iso-packages.md`, Playwright's `npx playwright install chromium`, the historical gtk-portal note in `aspects/aur/PLAN.md` (`chromium` Ctrl+O), and the flags template path (already correct).
+      - In scope: `mimeapps.list`, `aspects/aur/packages` (`chromium` → `ungoogled-chromium-bin` at retarget), wofi spec wording if the installed names differ. Out of scope: `docs/plans/2026-08-28-offline-iso-packages.md`, Playwright's `npx playwright install chromium`, the historical gtk-portal note in `docs/plans/archive/2026-10-05-aur-plan.md` (`chromium` Ctrl+O), and the flags template path (already correct).
 
 questions:
   - Where does this story live? → this file

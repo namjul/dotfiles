@@ -7,7 +7,7 @@ story: Switch Arch default desktop from sway to niri via UWSM; slice 1 boots nir
 rules:
   - rule: Story artifact lives under docs/stories
     examples:
-      - This file is the home for rules, examples, parked questions, and acceptance criteria until the map stabilises; outcomes fold back into `aspects/aur/PLAN.md` later.
+      - This file is the home for rules, examples, parked questions, and acceptance criteria until the map stabilises; outcomes fold back into `docs/plans/archive/2026-10-05-aur-plan.md` later.
 
   - rule: Niri session enters through UWSM with the compositor session flag, not niri-session
     examples:

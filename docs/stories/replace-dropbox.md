@@ -99,4 +99,4 @@ The rule count is ten. It stays one story because those rules are one capability
 
 ### Next step
 
-Round 2 (2026-10-17) returned no comments. No new rules, no changed examples, no new questions. Implementation plan: `docs/plans/replace-dropbox-hub.md`. Code waits until that plan is approved.
+Round 2 (2026-10-17) returned no comments. No new rules, no changed examples, no new questions. Implementation plan: `docs/plans/archive/2026-10-19-replace-dropbox-hub.md`. Code waits until that plan is approved.

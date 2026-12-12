@@ -2,7 +2,7 @@
 
 Resume note: age-backed secrets across public dotfiles and a private password store. Store CLI (`gopass` / `passage`) is an implementation choice, not the architecture.
 
-**Desktop plan:** [PLAN.md](../aspects/aur/PLAN.md) slice 2 depends on this — path policy is in `10-env.fish`; clone is `mise run //aspects/dotfiles:store` (remote still operator-supplied). Crypto migration remains **manual**. No new aspect.
+**Desktop plan:** [aur plan](archive/2026-10-05-aur-plan.md) slice 2 depends on this — path policy is in `10-env.fish`; clone is `mise run //aspects/dotfiles:store` (remote still operator-supplied). Crypto migration remains **manual**. No new aspect.
 
 ## Aim
 
@@ -93,7 +93,7 @@ flowchart LR
 | Piece | Location |
 |---|---|
 | Store path | `PASSWORD_STORE_DIR` resolver in `aspects/dotfiles/files/.config/fish/conf.d/10-env.fish`. `//aspects/dotfiles:store` requires that env and fails if it is empty. |
-| Packages (today) | `gopass` + `pass` in `aspects/aur/packages`; `pass` in `aspects/nala/packages`; `gopass` in Brewfile — revisit if switching to passage |
+| Packages (today) | `gopass` in `aspects/aur/packages` (no `pass`); `pass` in `aspects/nala/packages`; `gopass` in Brewfile — revisit if switching to passage |
 | GitHub git auth | `aspects/ssh/key.yml` → `mise r //aspects/ssh:keys` |
 | fnox | `aspects/dotfiles/files/.config/fnox/config.toml` — prefix `fnox/` |
 | Age recipient | `age1hyz…` in `fnox/config.toml` and `aspects/ssh/key.yml` |
@@ -225,4 +225,4 @@ mise r //aspects/dotfiles:store git@github.com:USER/password-store.git
 - Wire passage (or gopass) + `age-plugin-yubikey` and local identities
 - Inject blind recipient file via env so recipients never leave the machine
 - Multi-recipient SOPS/fnox for PGP private keys in the public repo
-- After real-machine store proof, `passmenu` on Wayland is [PLAN.md](../aspects/aur/PLAN.md) slice 2
+- After real-machine store proof, `passmenu` on Wayland is [aur plan](archive/2026-10-05-aur-plan.md) slice 2

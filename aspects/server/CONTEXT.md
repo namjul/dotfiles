@@ -93,4 +93,4 @@ Put homelab-only `[tools]` in an aspect's `mise.homelab.toml` so `mise bootstrap
 | OpenCloud file sync | `opencloud` | `aspects/opencloud/CONTEXT.md` |
 | Static sites / SSG builds | `website` | `archive/website/CONTEXT.md` (when promoted) |
 
-Design history: `docs/plans/2026-09-23-server-homelab-bootstrap-layout.md`. Offline recovery: `docs/homelab-recovery.md`.
+Design history: `docs/plans/archive/2026-09-23-server-homelab-bootstrap-layout.md`. Offline recovery: `docs/homelab-recovery.md`.
