@@ -1,0 +1,12 @@
+# Sandboxed SSH to the homelab. The key is the only credential the sandbox
+# holds, and the host key is pinned here rather than in ~/.ssh/known_hosts.
+Host homelab
+  HostName homelab
+  User root
+  IdentityFile ~/.ssh/id_ed25519_personal-server
+  IdentitiesOnly yes
+  IdentityAgent none
+  UserKnownHostsFile ~/.config/nono/ssh/known_hosts
+  GlobalKnownHostsFile /dev/null
+  StrictHostKeyChecking yes
+  ControlMaster no

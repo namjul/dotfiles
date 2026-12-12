@@ -1,0 +1,35 @@
+{
+  "extends": "pi",
+  "meta": {
+    "name": "pi-homelab",
+    "description": "Pi sandbox keyed only to the homelab: SSH reaches its host, HTTP(S) only homelab domains"
+  },
+  "environment": {
+    "deny_vars": [
+      "SSH_AUTH_SOCK"
+    ]
+  },
+  "network": {
+    "allow_domain": [
+      "homelab",
+      "*.homelab.xyz"
+    ],
+    "connect_port": [
+      22
+    ]
+  },
+  "filesystem": {
+    "bypass_protection": [
+      "$HOME/.config/nono/ssh/config",
+      "$HOME/.config/nono/ssh/known_hosts",
+      "$HOME/.ssh/id_ed25519_personal-server",
+      "$HOME/.ssh/id_ed25519_personal-server.pub"
+    ],
+    "read_file": [
+      "$HOME/.config/nono/ssh/config",
+      "$HOME/.config/nono/ssh/known_hosts",
+      "$HOME/.ssh/id_ed25519_personal-server",
+      "$HOME/.ssh/id_ed25519_personal-server.pub"
+    ]
+  }
+}

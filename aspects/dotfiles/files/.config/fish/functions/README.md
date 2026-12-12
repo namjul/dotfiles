@@ -58,6 +58,7 @@ This page is a 1:1 index of the functions you own here. Extra functions defined 
 | `n.fish` | `n` | `nvim .` if no args, else `nvim $argv` |
 | `open.fish` | `open` | `xdg-open $argv` in the background |
 | `pi.fish` | `pi` | Run `pi` inside `sandbox --profile pi` |
+| `pi-homelab.fish` | `pi-homelab` | Run `pi` inside `sandbox --profile pi-homelab` (homelab SSH key only) |
 | `reading.fish` | `reading` | Fetch a URL into a memex reading note via `pi` |
 | `reload.fish` | `reload` | `source ~/.config/fish/config.fish` |
 | `repos.fish` | `repos` | `git status` for every repo in the current folder |
