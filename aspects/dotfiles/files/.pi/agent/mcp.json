@@ -22,8 +22,11 @@
     },
     "silverbullet": {
       "url": "https://silverbullet.homelab.xyz/.mcp",
+      "oauth": {
+        "callbackPort": 8976
+      },
       "exposure": "codemode",
-      "enabled": false
+      "enabled": true
     },
     "sentry": {
       "command": "npx",

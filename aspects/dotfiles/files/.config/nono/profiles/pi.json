@@ -26,6 +26,7 @@
     ]
   },
   "network": {
+    "listen_port": [8976],
     "credentials": [
       "openrouter",
       "kagi",
