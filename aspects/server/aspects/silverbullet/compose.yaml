@@ -2,6 +2,8 @@ services:
   silverbullet:
     container_name: silverbullet
     image: ghcr.io/silverbulletmd/silverbullet:${SILVERBULLET_VERSION:?}
+    init: true
+    shm_size: 256m
     ports:
       - "127.0.0.1:3000:3000"
     group_add:

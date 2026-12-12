@@ -11,8 +11,8 @@ cd aspects/server
 mise run converge
 ```
 
-The image version is pinned in `mise.toml` (`SILVERBULLET_VERSION`). It starts on the `-slim` variant (no bundled Chromium / Runtime API); drop `-slim` and re-converge if the Runtime API or `sb` CLI is needed later.
+The image version is pinned in `mise.toml` (`SILVERBULLET_VERSION`) using the full variant (with bundled Chromium headless shell for the Runtime API, `sb` CLI, and full MCP tools). `compose.yaml` sets `init: true` and `shm_size: 256m` for headless Chromium.
 
-The container runs with `PUID=1000` and `PGID=HOMELAB_GID` so the server process reads and writes the `homelab`-group host data directory (`2770`). On first visit to `https://silverbullet.homelab.xyz/`, SilverBullet launches its Setup Wizard to create the administrator account and initial space; no credentials are configured in this repository.
+The container runs with `PUID=1000` and `PGID=HOMELAB_GID` so the server process reads and writes the `homelab`-group host data directory (`2770`). On first visit to `https://silverbullet.homelab.xyz/`, SilverBullet launches its Setup Wizard to create the administrator account and initial space; no credentials are configured in this repository. The built-in MCP endpoint (`/.mcp`) is off by default and enabled in the Dashboard under **Settings -> APIs** (with runtimes managed under the **Runtimes** tab).
 
 The internal Caddy CA must be trusted on the client, as described in `../caddy/CONTEXT.md`.
