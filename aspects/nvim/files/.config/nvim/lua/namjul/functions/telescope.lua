@@ -110,7 +110,7 @@ end
 
 function M.memex()
   local search_dirs = {
-    '~/Dropbox/memex',
+    '~/Memex',
     '~/ghq/github.com/kevinslin/seed-tldr/vault',
   }
   M.search({

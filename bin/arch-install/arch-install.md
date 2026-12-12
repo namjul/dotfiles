@@ -2,7 +2,7 @@
 
 Official monthly ISO → this wrapper → `install.sh` → age. Two sticks: ISO (whole disk) and age (data). Do not write the ISO onto the age stick.
 
-ISO write: `~/Dropbox/memex/linux.t.arch.iso.md`. Age wrap/restore: `~/Dropbox/memex/pkg.age.usb-identity.md`.
+ISO write: `~/Memex/linux.t.arch.iso.md`. Age wrap/restore: `~/Memex/pkg.age.usb-identity.md`.
 
 ## Boot the ISO
 

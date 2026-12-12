@@ -43,7 +43,7 @@ end
 
 local function date_string() return os.date('%Y.%m.%d') end
 
-local function save_directory() return vim.fn.expand(vim.g.write750_save_dir or '~/Dropbox/memex/') end
+local function save_directory() return vim.fn.expand(vim.g.write750_save_dir or '~/Memex/') end
 
 local function do_save(lines, path)
   local content = table.concat(lines, '\n') .. '\n'

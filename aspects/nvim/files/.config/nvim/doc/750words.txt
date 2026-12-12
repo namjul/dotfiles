@@ -53,7 +53,7 @@ The timer starts on the first keystroke, not when the buffer opens.
 
 :w saves directly to: >
 
-  ~/Dropbox/memex/daily.journal.YYYY.MM.DD.md
+  ~/Memex/daily.journal.YYYY.MM.DD.md
 <
 If that file already exists the session is appended after a `---` separator.
 If the buffer has no content beyond the date header, the save is skipped.

@@ -154,7 +154,7 @@ now_if_args(function()
   end
 
   minipick.registry.memex = function()
-    local cwd = vim.fn.expand('~/Dropbox/memex')
+    local cwd = vim.fn.expand('~/Memex')
     -- local mappings = { wipeout = { char = '<C-d>', func = function ()
     --   print('TODO: https://github.com/nvim-telescope/telescope-live-grep-args.nvim')
     -- end  } }
@@ -194,7 +194,7 @@ now_if_args(function()
       minifiles.set_bookmark('c', vim.fn.stdpath('config'), { desc = 'Config' })
       minifiles.set_bookmark('p', vim.fn.stdpath('data') .. '/site/pack/deps/opt', { desc = 'Plugins' })
       minifiles.set_bookmark('w', vim.fn.getcwd, { desc = 'Working directory' })
-      minifiles.set_bookmark('m', vim.fs.normalize('~/Dropbox/memex/'), { desc = 'Memex' })
+      minifiles.set_bookmark('m', vim.fs.normalize('~/Memex/'), { desc = 'Memex' })
     end,
   })
 

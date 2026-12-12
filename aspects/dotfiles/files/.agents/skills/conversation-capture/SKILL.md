@@ -109,7 +109,7 @@ Enhance future retrievability:
 
 Save to user's knowledge base:
 
-- Location: ~/Dropbox/memex/
+- Location: ~/Memex/
 - Naming: llm-capture.{topic}.md
 - No subdirectories created—flat organization with descriptive filenames
 - Collision handling: if file exists, append -2, -3, etc. to topic
@@ -211,7 +211,7 @@ Key themes:
 
 **User:** capture this conversation about parenting frameworks
 
-**Response:** Creates file at ~/Dropbox/memex/llm-capture.parenting-helicoptering.md with complete exchange preserved.
+**Response:** Creates file at ~/Memex/llm-capture.parenting-helicoptering.md with complete exchange preserved.
 
 **Example 2: Automatic thematic boundary detection**
 
@@ -280,7 +280,7 @@ Before saving file:
 3. Are all assistant responses complete?
 4. Is the frontmatter populated with useful metadata?
 5. Is the filename descriptive and dated?
-6. Is the location correct (~/Dropbox/memex/...)?
+6. Is the location correct (~/Memex/...)?
 7. Are code blocks and outputs preserved?
 
 If any answer indicates missing information, review the session history and capture again.
@@ -317,7 +317,7 @@ When invoked:
 2. Identify conversation boundaries (what counts as "this conversation")
 3. Generate appropriate frontmatter
 4. Structure with clear sections and headers
-5. Write to ~/Dropbox/memex/llm-capture.[topic].md (or llm-capture.[topic]-2.md if collision)
+5. Write to ~/Memex/llm-capture.[topic].md (or llm-capture.[topic]-2.md if collision)
 6. Confirm save location and filename to user
 7. Include summary as *additive*, not replacement
 

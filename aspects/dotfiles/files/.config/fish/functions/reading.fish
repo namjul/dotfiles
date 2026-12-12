@@ -6,7 +6,7 @@ function reading --description 'Fetch a URL and save a 1:1 reading note in memex
 
   set -l url $argv[1]
   set -l pi_args $argv[2..-1]
-  set -l memex "$DROPBOX_DIR/memex"
+  set -l memex "$NOTES_MEMEX"
 
   if not test -d $memex
     echo "Memex not found: $memex" >&2
