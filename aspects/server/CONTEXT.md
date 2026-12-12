@@ -4,6 +4,12 @@ Manages the homelab host (`SERVER`, default `homelab`). **Active** homelab aspec
 
 Deploy is **bootstrap-only** from the laptop: `mise run converge` → `mise bootstrap remote homelab`. **Daemon config** stays under `/etc` (e.g. Caddy). **Root tool and aspect state** use the **XDG quartet** from `/etc/environment` (`[vars]` in `mise.toml` → templated on converge). Compose aspects declare paths as `$XDG_CONFIG_HOME/<aspect>/…` and `$XDG_DATA_HOME/<aspect>/…` — no `/srv/square`, `/etc/homelab`, or `/opt/homelab`.
 
+## Principles
+
+**Idempotent.** Converging twice leaves the same system as converging once. Every declaration states a desired end condition, not an action to perform, so re-running rewrites the same bytes, restarts only what actually changed, and never accumulates a second copy of anything. A converge that finds nothing to change must change nothing. Work that cannot be expressed as desired state — generating a key pair, initializing a restic repository, joining the tailnet — is a separately named task, never a step inside `converge`.
+
+**Declarative coverage.** Every property that matters to how the host runs is either declared in this repo or deliberately left unowned, with no third category. Idempotency only extends as far as the declarations reach, so state an application writes for itself — its database, its admin settings, its generated config — must either be corrected by a converge step, or have the setting that names the host removed, so no value outside the repo can disagree with it. The failure mode to avoid is a hand-set value in application state that converge neither writes nor verifies: a rename, a rebuild, or a settings save then diverges silently, and the next person finds it by debugging. When an application insists on recording a hostname, the honest choices are to reconcile it on every converge or to leave it unset, never to set it once by hand and hope.
+
 ## Aspects (homelab)
 
 | Aspect | Role | CONTEXT |
