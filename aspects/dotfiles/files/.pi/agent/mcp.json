@@ -24,6 +24,15 @@
       "url": "https://silverbullet.homelab.xyz/.mcp",
       "exposure": "codemode",
       "enabled": false
+    },
+    "sentry": {
+      "command": "npx",
+      "args": ["-y", "sentry", "mcp"],
+      "env": {
+        "SENTRY_HOST": "sentry.tools.wienfluss.net"
+      },
+      "description": "Self-hosted Sentry (sentry.tools.wienfluss.net): inspect issues, events, and traces for EMT. Uses the local `sentry` CLI login, so no token is stored here.",
+      "exposure": "codemode"
     }
   }
 }
