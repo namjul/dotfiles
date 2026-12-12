@@ -4,7 +4,7 @@
 trap 'echo "Warning: A command has failed. Exiting the script. Line was ($0:$LINENO): $(sed -n "${LINENO}p" "$0")"; exit 3' ERR
 set -Eeuo pipefail
 
-DATA_BACKUP="${DATA_BACKUP:-$OPENCLOUD_DIR/backup}"
+DATA_BACKUP="${DATA_BACKUP:?DATA_BACKUP is not set}"
 data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
 
 mkdir -p "$DATA_BACKUP"
