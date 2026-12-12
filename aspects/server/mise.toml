@@ -247,13 +247,99 @@ nohup systemctl reboot >/dev/null 2>&1 &
 sleep 1'
 """
 
-[tasks."aspect:log"]
-description = 'Log aspect'
-usage = 'arg "<aspect>" help="Systemd service name to follow"'
+[tasks."aspect:logs"]
+description = 'Follow the logs of an aspect (systemd unit and/or Docker containers)'
+usage = '''
+arg "<aspect>" help="Aspect name (beszel, caddy, smarthome, …) or an explicit unit/container name"
+flag "-n --lines <n>" default="200" help="History lines per source when --since is not given"
+flag "--since <time>" allow_hyphen_values=#true help="Start time: -3d, 3d, 12h, or absolute 2026-12-01T10:00 (journald holds the current boot only: Raspberry Pi OS ships Storage=volatile)"
+flag "--no-follow" help="Print history and exit instead of following"
+'''
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
-ssh root@$SERVER "journalctl -u ${usage_aspect?}.service -f"
+
+follow=1
+[ -z "${usage_no_follow:-}" ] || follow=0
+
+# ssh joins its remaining argv with spaces, which would drop an empty --since and
+# split values containing spaces; quote each value so the remote shell sees four args.
+remote_args=$(printf '%q ' "${usage_aspect?}" "${usage_lines:-200}" "${usage_since:-}" "$follow")
+ssh root@$SERVER "bash -s -- $remote_args" <<'REMOTE'
+set -uo pipefail
+aspect=${1%.service}
+lines=$2
+since=$3
+follow=${4:-1}
+
+# systemd: a unit named after the aspect (caddy, proxy, backup, …)
+unit=''
+systemctl cat --quiet "$aspect.service" >/dev/null 2>&1 && unit="$aspect.service"
+
+# docker: containers whose compose project or name matches the aspect
+# (dns → project coredns, anki → container anki-sync-server, smarthome → mosquitto + zigbee2mqtt)
+# `--format json` keeps Go template braces out of the script: mise renders
+# run scripts as templates, so something that looks like a template tag would
+# be a parse error.
+mapfile -t containers < <(
+  docker ps -a --format json \
+    | jq -r '[.Names, ((.Labels // "") | split(",")[] | select(startswith("com.docker.compose.project=")) | ltrimstr("com.docker.compose.project="))] | join("|")' \
+    | awk -F'|' -v a="$aspect" '$1==a || index($1,a) || ($2 != "" && index($2,a)) {print $1}' \
+    | sort -u
+)
+
+if [ -z "$unit" ] && [ -z "${containers[0]:-}" ]; then
+  {
+    echo "aspect:logs: no $aspect.service unit and no container matching '$aspect'"
+    echo "  units:      $(systemctl list-units --type=service --all --no-legend --plain \
+      | awk '$1 !~ /@/ && $2 != "not-found" {print $1}' \
+      | while read -r u; do
+          case "$(systemctl show -p FragmentPath --value "$u")" in
+            /lib/*|/usr/lib/*) ;;
+            *) echo "$u" ;;
+          esac
+        done | paste -sd' ')"
+    echo "  projects:   $(docker ps -a --format json | jq -r '(.Labels // "") | split(",")[] | select(startswith("com.docker.compose.project=")) | ltrimstr("com.docker.compose.project=")' | sort -u | paste -sd' ')"
+    echo "  containers: $(docker ps -a --format json | jq -r '.Names' | sort -u | paste -sd' ')"
+    echo "  tip:        any systemd unit name works too (e.g. tailscaled, backup.timer)"
+  } >&2
+  exit 1
+fi
+
+# A bare duration means "that long ago" (mise's arg parser reads a leading '-'
+# as the next flag unless written --since=-3d).
+case "$since" in [0-9]*[smhdw]) since="-$since" ;; esac
+
+# journalctl understands day and week suffixes; docker logs only understands h and below
+dsince=$since
+if [ -n "$since" ]; then
+  n=${since#-}
+  sign=''
+  case "$since" in -*) sign='-' ;; esac
+  case "$n" in
+    *d) dsince="${sign}$(( ${n%d} * 24 ))h" ;;
+    *w) dsince="${sign}$(( ${n%w} * 168 ))h" ;;
+  esac
+fi
+
+trap 'kill 0' INT TERM HUP
+
+if [ -n "$unit" ]; then
+  jargs=(-q --no-pager -o short-iso)
+  if [ -n "$since" ]; then jargs+=(--since "$since"); else jargs+=(-n "$lines"); fi
+  [ "$follow" = 0 ] || jargs+=(-f)
+  journalctl "${jargs[@]}" -u "$unit" | sed -u 's/^/[journald] /' &
+fi
+
+for c in "${containers[@]}"; do
+  dargs=(--timestamps)
+  if [ -n "$since" ]; then dargs+=(--since "$dsince"); else dargs+=(--tail "$lines"); fi
+  [ "$follow" = 0 ] || dargs+=(-f)
+  docker logs "${dargs[@]}" "$c" 2>&1 | sed -u "s|^|[$c] |" &
+done
+
+wait
+REMOTE
 """
 
 [tasks."tailscale:join"]

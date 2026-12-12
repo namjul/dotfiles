@@ -36,7 +36,7 @@ On a replacement Pi (where `secrets/backup.yml` and the Synology repo already ex
 ```bash
 mise run backup:run          # trigger an immediate backup via systemd
 mise run backup:snapshots    # list snapshots stored on the Synology
-mise run aspect:log backup   # follow backup.service logs
+mise run aspect:logs backup  # follow backup.service logs
 ```
 
 For inspecting backups, restoring individual aspects, and full disaster recovery, see `RESTORE.md`.
