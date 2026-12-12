@@ -1,0 +1,7 @@
+# Readline config for root (bash, and any other readline program).
+
+# Tab completion ignores case
+set completion-ignore-case on
+
+# First Tab lists all matches instead of beeping
+set show-all-if-ambiguous on

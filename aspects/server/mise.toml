@@ -67,6 +67,9 @@ source = "host/etc/gitconfig"
 source = "bootstrap/root/.bashrc"
 template = true
 
+[bootstrap.files."/root/.inputrc"]
+source = "bootstrap/root/.inputrc"
+
 [bootstrap.directories."/root/.ssh"]
 mode = "0700"
 
