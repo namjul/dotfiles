@@ -2,7 +2,7 @@
 name: pause-and-expand-tutor
 description: >
   From a YouTube link or an X post that is a video with a transcript, write a
-  pause-and-expand tutor in the GSNV grammar beside a watching note. Use when
+  pause-and-expand tutor in the GSNV grammar under the tutor namespace. Use when
   the user gives a video URL and wants the tutor, says "pause and expand", or
   invokes /tutor.
 ---
@@ -23,9 +23,9 @@ Turn a video that has a transcript into a tutor that pauses where a familiar wor
 
 Write these three files next to each other. The slug is the lowercase hyphenated title.
 
-- `watching.<slug>.md` — cleaned transcript, with the source URLs
-- `watching.<slug>.tutor.html` — the tutor, one file, opened directly in a browser
-- `watching.<slug>.tutor.md` — source URLs, the editorial rule, and how the page behaves
+- `tutor.<slug>.transcript.md` — cleaned transcript, with the source URLs
+- `tutor.<slug>.html` — the tutor, one file, opened directly in a browser
+- `tutor.<slug>.md` — source URLs, the editorial rule, and how the page behaves
 
 Before writing classes, open the daisyUI MCP and take the component class names from its docs. The page is an index of pauses, with the source links visible in the sidebar and at the top of each pause.
 
