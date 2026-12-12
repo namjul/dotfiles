@@ -1,20 +1,12 @@
-# NOTE: to update run `update-desktop-database ~/.local/share/applications`
-
 [Default Applications]
 inode/directory=org.gnome.Nautilus.desktop
-
-# Open PDFs with the Zathura
 application/pdf=org.pwmt.zathura.desktop
-
-# Open all images with imv
 image/png=imv.desktop
 image/jpeg=imv.desktop
 image/gif=imv.desktop
 image/webp=imv.desktop
 image/bmp=imv.desktop
 image/tiff=imv.desktop
-
-# Open video files with mpv
 video/mp4=mpv.desktop
 video/x-msvideo=mpv.desktop
 video/x-matroska=mpv.desktop
@@ -30,20 +22,14 @@ video/x-ms-asf=mpv.desktop
 video/x-ogm+ogg=mpv.desktop
 video/x-theora+ogg=mpv.desktop
 application/ogg=mpv.desktop
-
-# default browser
 x-scheme-handler/http=chromium.desktop
 x-scheme-handler/https=chromium.desktop
 x-scheme-handler/about=chromium.desktop
 x-scheme-handler/unknown=chromium.desktop
 x-scheme-handler/mailto=gmail.desktop
-
-# files
 text/plain=nvim.desktop
 application/json=nvim.desktop
 text/html=chromium.desktop
-
-# LibreOffice (official .desktop ids from libreoffice-fresh)
 application/vnd.oasis.opendocument.spreadsheet=libreoffice-calc.desktop
 application/vnd.oasis.opendocument.spreadsheet-template=libreoffice-calc.desktop
 application/vnd.openxmlformats-officedocument.spreadsheetml.sheet=libreoffice-calc.desktop
