@@ -13,6 +13,7 @@ abbr --add -- - 'cd -'
 # quick switches to folders
 abbr dd 'cd $HOME/.dotfiles'
 abbr db 'cd ~/Dropbox'
+abbr oc 'cd ~/OpenCloud'
 abbr dc 'cd ~/code'
 abbr dls 'cd ~/.local/share'
 

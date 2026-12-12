@@ -3,16 +3,16 @@ if test -f "$HOME/.local/state/mise-color-theme"
   set -gx MISE_COLOR_THEME (command cat "$HOME/.local/state/mise-color-theme")
 end
 
-export DROPBOX_DIR="$HOME/Dropbox"
-export DATA_BACKUP="$DROPBOX_DIR/backup"
+export OPENCLOUD_DIR="$HOME/Dropbox"
+export DATA_BACKUP="$OPENCLOUD_DIR/backup"
 export NOTES_MEMEX="$HOME/Memex"
 
 # https://specifications.freedesktop.org/basedir-spec/basedir-spec-latest.html
 set -q XDG_DATA_HOME; or set -x XDG_DATA_HOME $HOME/.local/share
 set -q XDG_CONFIG_HOME; or set -x XDG_CONFIG_HOME $HOME/.config
 if not set -q DATA_DIR
-  if test -d "$DROPBOX_DIR/data"
-    set -x DATA_DIR "$DROPBOX_DIR/data"
+  if test -d "$OPENCLOUD_DIR/data"
+    set -x DATA_DIR "$OPENCLOUD_DIR/data"
   else
     set -x DATA_DIR $XDG_DATA_HOME
   end
