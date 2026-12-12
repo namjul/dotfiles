@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+options=(
+  relays-enabled
+  natenabled
+  global-ann-enabled
+  local-ann-enabled
+)
+
+ready=0
+for ((i = 0; i < 60; i++)); do
+  if /usr/bin/syncthing cli config options relays-enabled get >/dev/null 2>&1; then
+    ready=1
+    break
+  fi
+  sleep 0.5
+done
+
+if ((ready == 0)); then
+  echo "syncthing-tailnet-policy: timed out waiting for syncthing API" >&2
+  exit 1
+fi
+
+for opt in "${options[@]}"; do
+  current=$(/usr/bin/syncthing cli config options "$opt" get)
+  if [[ $current != false ]]; then
+    /usr/bin/syncthing cli config options "$opt" set false
+  fi
+done

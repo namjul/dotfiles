@@ -9,8 +9,10 @@ const userFiles = [
   ".config/systemd/user/gammastep.service",
   ".config/systemd/user/battery-monitor.service",
   ".config/systemd/user/battery-monitor.timer",
+  ".config/systemd/user/syncthing.service.d/tailnet.conf",
   ".local/bin/gammastep-session",
   ".local/bin/battery-low-warn",
+  ".local/bin/syncthing-tailnet-policy",
 ];
 
 for (const src of userFiles) {
