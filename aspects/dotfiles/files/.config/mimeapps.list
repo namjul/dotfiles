@@ -59,3 +59,7 @@ application/vnd.oasis.opendocument.presentation-template=libreoffice-impress.des
 application/vnd.openxmlformats-officedocument.presentationml.presentation=libreoffice-impress.desktop
 application/vnd.openxmlformats-officedocument.presentationml.template=libreoffice-impress.desktop
 application/vnd.ms-powerpoint=libreoffice-impress.desktop
+x-scheme-handler/silverbullet-desktop=silverbullet.desktop
+x-scheme-handler/silverbullet-plus=silverbullet.desktop
+
+[Added Associations]
