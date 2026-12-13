@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "silverbullet": {
+      "url": "https://silverbullet.homelab.xyz/.mcp",
+      "oauth": {
+        "callbackPort": 8976
+      },
+      "description": "SilverBullet spaces: help, read, write, edit, search, and lua over the space chosen at sign-in.",
+      "exposure": "codemode",
+      "enabled": true
+    }
+  }
+}

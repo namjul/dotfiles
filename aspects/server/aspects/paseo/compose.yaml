@@ -20,8 +20,10 @@ services:
       PASEO_LISTEN: "127.0.0.1:6767"
       PASEO_HOSTNAMES: "${PASEO_HOSTNAMES:?}"
       PASEO_WEB_UI_ENABLED: "true"
+      NODE_EXTRA_CA_CERTS: /etc/ssl/caddy/root.crt
     volumes:
       - ${XDG_DATA_HOME}/paseo:/home/paseo
+      - ${XDG_DATA_HOME}/caddy/pki/authorities/local/root.crt:/etc/ssl/caddy/root.crt:ro
     healthcheck:
       test: ["CMD-SHELL", "node -e 'fetch(\"http://127.0.0.1:6767/api/health\").then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))'"]
       interval: 30s

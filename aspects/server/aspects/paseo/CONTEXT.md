@@ -17,5 +17,6 @@ mise run converge
 
 1. Populate `/root/.config/paseo/secrets.env` (`0600`) on the Pi with `PASEO_PASSWORD` and any API keys (`OPENROUTER_API_KEY`, `KAGI_API_TOKEN`, `XAI_API_KEY`), then re-run `mise run converge` (or restart the container). No credentials are committed to git.
 2. Sign in to `agy` once inside the container: `ssh -t root@$SERVER 'docker exec -it paseo agy'`.
-3. Open `https://paseo.homelab.xyz/` (the internal Caddy CA must be trusted on the client, as described in `../caddy/CONTEXT.md`).
-4. Optional remote pairing via Paseo's encrypted relay (for mobile or non-Tailscale clients): `ssh -t root@$SERVER 'docker exec -it paseo paseo daemon pair'`.
+3. Sign in the container's pi to SilverBullet once; the token persists in the volume at `.pi/agent/mcp-auth.json`: `ssh -t root@$SERVER 'docker exec -it paseo pi mcp login silverbullet'`. Open the printed URL in a browser, tick only the spaces agents should reach, and paste the redirected `http://127.0.0.1:8976/callback?...` URL back (or run `ssh -L 8976:127.0.0.1:8976` first). The container is the only tenancy boundary: every paseo user and workspace shares this one connection.
+4. Open `https://paseo.homelab.xyz/` (the internal Caddy CA must be trusted on the client, as described in `../caddy/CONTEXT.md`).
+5. Optional remote pairing via Paseo's encrypted relay (for mobile or non-Tailscale clients): `ssh -t root@$SERVER 'docker exec -it paseo paseo daemon pair'`.

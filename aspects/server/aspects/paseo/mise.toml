@@ -40,6 +40,19 @@ source = "mise-config.toml"
 group = "homelab"
 mode = "0640"
 
+[bootstrap.directories."/root/.local/share/paseo/.pi"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.directories."/root/.local/share/paseo/.pi/agent"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.files."/root/.local/share/paseo/.pi/agent/mcp.json"]
+source = "mcp.json"
+group = "homelab"
+mode = "0660"
+
 [bootstrap.files."/root/.config/paseo/compose.env"]
 template = true
 mode = "0600"
