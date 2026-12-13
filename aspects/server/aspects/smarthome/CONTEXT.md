@@ -30,8 +30,10 @@ Zigbee2MQTT's runtime `configuration.yaml` lives in `$XDG_DATA_HOME/smarthome/zi
 ## First-run setup
 
 1. Open `https://zigbee.homelab.xyz/` to launch the Zigbee2MQTT onboarding wizard.
-2. Confirm the MQTT server (`mqtt://mosquitto:1883`) and serial port (`/dev/ttyACM0`), and select the adapter driver matching your USB dongle (for example `ember` for Silicon Labs / EFR32 dongles such as Sonoff ZBDongle-E or ZBT-1, `zstack` for Texas Instruments CC2652 dongles such as Sonoff ZBDongle-P, or `deconz` for ConBee).
+2. Confirm the MQTT server (`mqtt://mosquitto:1883`) and serial port (`/dev/ttyACM0`). The adapter driver is declared by `ZIGBEE_ADAPTER` in `mise.toml` and overrides whatever the wizard writes (for example `ember` for EFR32 dongles such as Sonoff ZBDongle-E or ZBT-1, `zstack` for CC2652 dongles such as Sonoff ZBDongle-P, `deconz` for ConBee).
 3. Submit to generate `configuration.yaml` and a Zigbee network key, then enable **Permit join** in the UI to pair devices.
+
+Onboarding redirects the browser to the container-internal URL after submission, which does not resolve from the host; `Z2M_ONBOARD_NO_REDIRECT` suppresses it. To run onboarding again, for a driver change or after a lost `configuration.yaml`, start the container once with `Z2M_ONBOARD_FORCE_RUN=1`. Do not pin that variable in `compose.yaml`, or every start re-enters onboarding.
 
 The internal Caddy CA must be trusted on the client, as described in `../caddy/CONTEXT.md`.
 

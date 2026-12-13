@@ -4,6 +4,7 @@
 ZIGBEE2MQTT_VERSION = "2.14.4"
 MOSQUITTO_VERSION = "2.1.4-alpine"
 ZIGBEE_DEVICE = "auto"
+ZIGBEE_ADAPTER = "zstack"
 SMARTHOME_TZ = "Europe/Vienna"
 
 [bootstrap.files."/etc/caddy/conf.d/smarthome.caddy"]
@@ -57,6 +58,7 @@ MOSQUITTO_VERSION={{ vars.MOSQUITTO_VERSION }}
 SMARTHOME_TZ={{ vars.SMARTHOME_TZ }}
 ZIGBEE2MQTT_FRONTEND_URL=https://zigbee.{{ vars.DNS_DOMAIN }}
 ZIGBEE_DEVICE={% if vars.ZIGBEE_DEVICE == "auto" %}{{ exec(command='dev=$(find /dev/serial/by-id -maxdepth 1 -type l 2>/dev/null | sort | head -n 1); if [ -n "$dev" ]; then printf "%s" "$dev"; elif [ -e /dev/ttyACM0 ]; then printf "/dev/ttyACM0"; elif [ -e /dev/ttyUSB0 ]; then printf "/dev/ttyUSB0"; fi') }}{% else %}{{ vars.ZIGBEE_DEVICE }}{% endif %}
+ZIGBEE_ADAPTER={{ vars.ZIGBEE_ADAPTER }}
 MOSQUITTO_CONF_SHA256={{ exec(command='sha256sum /root/.config/smarthome/mosquitto/mosquitto.conf 2>/dev/null | cut -d" " -f1') }}
 """
 
