@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Print a shell command suggestion for a query (no TTY injection). Same providers as antonmedv/howto.
+# from https://github.com/yurenchen000/howto.sh/blob/main/howto.sh
 set -euo pipefail
 
 usage() {
