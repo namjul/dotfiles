@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { html } from "hono/html";
-import { connectAsync, type MqttClient } from "mqtt";
+import { connect, type MqttClient } from "mqtt";
 import alpineScript from "alpinejs/dist/cdn.min.js" with { type: "text" };
 
 const BROKER_URL = Deno.env.get("MQTT_URL") ?? "mqtt://127.0.0.1:1883";
@@ -26,19 +26,15 @@ const ignoreError = (): void => {
   undefined;
 };
 
-const tryConnect = async (): Promise<MqttClient | undefined> => {
-  try {
-    const client = await connectAsync(BROKER_URL, {
-      connectTimeout: TIMEOUT_MS,
-      reconnectPeriod: 0,
-    });
+const client: MqttClient = connect(BROKER_URL, {
+  connectTimeout: TIMEOUT_MS,
+  reconnectPeriod: TIMEOUT_MS,
+});
 
-    client.on("error", ignoreError);
-    return client;
-  } catch {
-    return undefined;
-  }
-};
+client.on("error", ignoreError);
+client.on("connect", () => {
+  client.subscribe(LIGHT_TOPIC, ignoreError);
+});
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
@@ -63,46 +59,25 @@ const toLightState = (payload: Uint8Array | undefined): LightState => {
   };
 };
 
-const waitForMessage = async (client: MqttClient): Promise<Uint8Array | undefined> =>
-  await new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      resolve(undefined);
-    }, TIMEOUT_MS);
+let latest: LightState = unreachable;
 
-    client.once("message", (_topic: string, message: Uint8Array) => {
-      clearTimeout(timer);
-      resolve(message);
-    });
-  });
-
-const readLight = async (): Promise<LightState> => {
-  const client = await tryConnect();
-  console.log(client);
-  if (client === undefined) {
-    return unreachable;
+client.on("message", (topic: string, message: Uint8Array) => {
+  if (topic === LIGHT_TOPIC) {
+    latest = toLightState(message);
   }
+});
 
-  try {
-    await client.subscribeAsync(LIGHT_TOPIC);
-    const pending = waitForMessage(client);
-    await client.publishAsync(`${LIGHT_TOPIC}/get`, JSON.stringify({ state: "" }));
-    return toLightState(await pending);
-  } finally {
-    await client.endAsync();
-  }
-};
+const readLight = (): LightState => latest;
 
 const setLight = async (patch: Readonly<Record<string, string | number>>): Promise<void> => {
-  const client = await tryConnect();
-  if (client === undefined) {
-    return;
-  }
+  await client.publishAsync(`${LIGHT_TOPIC}/set`, JSON.stringify(patch));
 
-  try {
-    await client.publishAsync(`${LIGHT_TOPIC}/set`, JSON.stringify(patch));
-  } finally {
-    await client.endAsync();
-  }
+  latest = {
+    reachable: true,
+    state: patch.state === "ON" || patch.state === "OFF" ? patch.state : latest.state,
+    brightness: typeof patch.brightness === "number" ? patch.brightness : latest.brightness,
+    colorTemp: latest.colorTemp,
+  };
 };
 
 const applyForm = async (form: FormData): Promise<void> => {
@@ -208,7 +183,7 @@ footer { margin-top: 2rem; font-size: 0.75rem; opacity: 0.6; word-break: break-a
 };
 
 const page = async (): Promise<string> =>
-  renderPage(await readLight(), { hash: await sourceHash(), deno: Deno.version.deno });
+  renderPage(readLight(), { hash: await sourceHash(), deno: Deno.version.deno });
 
 export const app = new Hono();
 

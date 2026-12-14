@@ -6,7 +6,7 @@ Gatus probes **`https://zigbee.homelab.xyz/`**, **`https://smarthome.homelab.xyz
 
 ## Web app
 
-`server.ts` is the device logic: it reads light state from the broker, publishes commands, and renders the page that shows both. It runs as the `smarthome-web` systemd unit on the host, listening on `127.0.0.1:8093` and reachable at **`https://smarthome.homelab.xyz/`**. `LIGHT_TOPIC` in `mise.toml` selects the device it drives; the unit passes it in.
+`server.ts` is the device logic: it reads light state from the broker, publishes commands, and renders the page that shows both. One subscription lives for the life of the process and the page renders the last message it delivered, so a page view never waits on the broker; the retained state topic fills it in at startup, and a lamp that stops publishing leaves its last state on screen. It runs as the `smarthome-web` systemd unit on the host, listening on `127.0.0.1:8093` and reachable at **`https://smarthome.homelab.xyz/`**. `LIGHT_TOPIC` in `mise.toml` selects the device it drives; the unit passes it in.
 
 The page is server-rendered from broker state, so a reload always shows what the light reports rather than what the browser last believed. Alpine (vendored as `alpinejs-3.17.6.min.js`, served at `/alpine.js` from inside the binary) only disables the buttons while a request is in flight. The form posts work without it: `POST /light` publishes and redirects.
 
