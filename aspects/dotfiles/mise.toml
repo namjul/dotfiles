@@ -32,20 +32,17 @@ depends = [":gpg", "//aspects/ssh:keys"]
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ -z "${PASSWORD_STORE_DIR:-}" ]]; then
-  echo "PASSWORD_STORE_DIR is empty" >&2
-  exit 1
-fi
-if [[ -f "${PASSWORD_STORE_DIR}/.gpg-id" ]]; then
-  echo "password store already at ${PASSWORD_STORE_DIR}" >&2
+store="${PASSWORD_STORE_DIR:-${HOME}/.password-store}"
+if [[ -f "${store}/.gpg-id" ]]; then
+  echo "password store already at ${store}" >&2
   exit 0
 fi
 remote="${usage_remote:-}"
 if [[ -z "${remote}" ]]; then
-  echo "no store at ${PASSWORD_STORE_DIR}; pass the git remote: mise run //aspects/dotfiles:store git@github.com:USER/password-store.git" >&2
+  echo "no store at ${store}; pass the git remote: mise run //aspects/dotfiles:store git@github.com:USER/password-store.git" >&2
   exit 1
 fi
-gopass clone --crypto gpgcli --check-keys=false --path "${PASSWORD_STORE_DIR}" "${remote}"
+gopass clone --crypto gpgcli --check-keys=false --path "${store}" "${remote}"
 """
 
 [tasks.theme]
