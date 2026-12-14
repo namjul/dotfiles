@@ -10,6 +10,7 @@ XDG_CACHE_HOME = "/root/.cache"
 
 [tools]
 caddy = "2.11"
+deno = "2.8.0"
 ghq = "latest"
 python = "3.11"
 node = "22"

@@ -2,7 +2,17 @@
 
 Runs [Zigbee2MQTT](https://www.zigbee2mqtt.io/) and [Eclipse Mosquitto](https://mosquitto.org/) in Docker for managing Zigbee devices. Host data lives under **`$XDG_DATA_HOME/smarthome/zigbee2mqtt`** (configuration, paired device database, state) and **`$XDG_DATA_HOME/smarthome/mosquitto/data`** (retained MQTT state). Caddy serves the Zigbee2MQTT web UI at **`https://zigbee.homelab.xyz/`** and binds that site to `DNS_SERVER_IP`. Zigbee2MQTT listens locally on `127.0.0.1:8092` (container port `8080`); Mosquitto listens on `127.0.0.1:1883` and `${DNS_SERVER_IP}:1883` for tailnet MQTT clients (anonymous access, tailnet-only).
 
-Gatus probes **`https://zigbee.homelab.xyz/`** and **`tcp://${DNS_SERVER_IP}:1883`** via the drop-in at `$XDG_CONFIG_HOME/health/config/smarthome.yaml` (source `health.yaml` in this aspect).
+Gatus probes **`https://zigbee.homelab.xyz/`**, **`https://smarthome.homelab.xyz/`** and **`tcp://${DNS_SERVER_IP}:1883`** via the drop-in at `$XDG_CONFIG_HOME/health/config/smarthome.yaml` (source `health.yaml` in this aspect).
+
+## Web app
+
+`server.ts` is the device logic: it reads light state from the broker, publishes commands, and renders the page that shows both. It runs as the `smarthome-web` systemd unit on the host, listening on `127.0.0.1:8093` and reachable at **`https://smarthome.homelab.xyz/`**. `LIGHT_TOPIC` in `mise.toml` selects the device it drives; the unit passes it in.
+
+The page is server-rendered from broker state, so a reload always shows what the light reports rather than what the browser last believed. Alpine (vendored as `alpinejs-3.17.6.min.js`, served at `/alpine.js` from inside the binary) only disables the buttons while a request is in flight. The form posts work without it: `POST /light` publishes and redirects.
+
+The unit runs the source rather than a compiled binary: `bootstrap.files` puts `server.ts`, `deno.json`, and `deno.lock` in `/root/.config/smarthome/web/`, and `ExecStart` runs `mise exec deno -- deno run` there. Deno fetches the npm imports (Hono, mqtt, Alpine) into its cache on first start, so nothing is built or shipped as a binary. `mise.homelab.toml` pins deno on the host through `/root/.config/mise/conf.d/smarthome.toml`, which is what `mise exec deno` resolves. `GET /version` reports the SHA-256 of `server.ts` and the deno version, which is what makes a stale deploy visible: compare it with `sha256sum server.ts` in this directory.
+
+The unit restarts on any exit and logs to journald (`journalctl -u smarthome-web`). `mise run smarthome:dev` from `aspects/server` serves the same source on this machine against the homelab broker at `mqtt://homelab:1883` on port `8093`.
 
 ## USB coordinator
 

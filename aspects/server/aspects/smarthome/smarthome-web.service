@@ -1,0 +1,19 @@
+[Unit]
+Description=Smarthome web UI
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/.config/smarthome/web
+Environment=HOME=/root
+Environment=MQTT_URL=mqtt://127.0.0.1:1883
+Environment=LIGHT_TOPIC={{ vars.LIGHT_TOPIC }}
+Environment=PORT=8093
+ExecStart=/root/.local/bin/mise exec deno -- deno run --allow-net --allow-env --allow-read server.ts
+NoNewPrivileges=yes
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

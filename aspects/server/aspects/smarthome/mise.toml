@@ -6,6 +6,8 @@ MOSQUITTO_VERSION = "2.1.4-alpine"
 ZIGBEE_DEVICE = "auto"
 ZIGBEE_ADAPTER = "zstack"
 SMARTHOME_TZ = "Europe/Vienna"
+LIGHT_TOPIC = "zigbee2mqtt/studio_light_floalt"
+
 
 [bootstrap.files."/etc/caddy/conf.d/smarthome.caddy"]
 source = "caddyfile"
@@ -22,7 +24,32 @@ source = "compose.yaml"
 source = "mosquitto.conf"
 mode = "0644"
 
+[bootstrap.files."/root/.config/mise/conf.d/smarthome.toml"]
+source = "mise.homelab.toml"
+mode = "0644"
+
+[bootstrap.files."/root/.config/smarthome/web/server.ts"]
+source = "server.ts"
+notify = ["smarthome-web"]
+
+[bootstrap.files."/root/.config/smarthome/web/deno.json"]
+source = "deno.json"
+notify = ["smarthome-web"]
+
+[bootstrap.files."/root/.config/smarthome/web/deno.lock"]
+source = "deno.lock"
+notify = ["smarthome-web"]
+
+[bootstrap.files."/etc/systemd/system/smarthome-web.service"]
+source = "smarthome-web.service"
+template = true
+mode = "0644"
+notify = ["smarthome-web"]
+
 [bootstrap.directories."/root/.config/smarthome/compose"]
+mode = "0755"
+
+[bootstrap.directories."/root/.config/smarthome/web"]
 mode = "0755"
 
 [bootstrap.directories."/root/.config/smarthome/mosquitto"]
@@ -61,6 +88,11 @@ ZIGBEE_DEVICE={% if vars.ZIGBEE_DEVICE == "auto" %}{{ exec(command='dev=$(find /
 ZIGBEE_ADAPTER={{ vars.ZIGBEE_ADAPTER }}
 MOSQUITTO_CONF_SHA256={{ exec(command='sha256sum /root/.config/smarthome/mosquitto/mosquitto.conf 2>/dev/null | cut -d" " -f1') }}
 """
+
+[bootstrap.services."smarthome-web"]
+state = "running"
+enabled = true
+on_change = "restart"
 
 [bootstrap.compose.smarthome]
 project_dir = "/root/.config/smarthome/compose"

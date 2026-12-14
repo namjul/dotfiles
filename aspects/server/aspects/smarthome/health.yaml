@@ -6,6 +6,13 @@ endpoints:
     conditions:
       - "[STATUS] == 200"
 
+  - name: smarthome-web
+    group: homelab
+    url: "https://smarthome.{{ vars.DNS_DOMAIN }}/"
+    interval: 60s
+    conditions:
+      - "[STATUS] == 200"
+
   - name: mosquitto
     group: homelab
     url: "tcp://{{ vars.DNS_SERVER_IP }}:1883"

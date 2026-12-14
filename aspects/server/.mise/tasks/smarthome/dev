@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Run the smarthome web app on this machine against the homelab broker"
+set -euo pipefail
+
+cd "${MISE_CONFIG_ROOT}/aspects/smarthome"
+MQTT_URL="${MQTT_URL:-mqtt://homelab:1883}" deno run --allow-net --allow-env --allow-read server.ts
