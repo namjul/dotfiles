@@ -30,3 +30,7 @@ In general, if you're thinking of using `grep`, you should use rg instead, becau
 # Showing file paths
 
 Render file paths as Markdown links so pi emits OSC 8 hyperlinks: `[foo.c:42](file:///abs/path/foo.c#42)`. The fragment is a bare line number, optionally `#42:7` for a column. Link only paths you resolve to an existing absolute path.
+
+# Sandbox
+
+The nono profile denies `~/.ssh`. Reach the homelab with `ssh -F ~/.config/nono/ssh/config homelab '<command>'`.

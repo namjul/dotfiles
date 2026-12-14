@@ -36,6 +36,14 @@ function sandbox
 
   # Mask decrypted wage plaintexts in the current repo so --allow-cwd cannot read them.
   set -l wage_root (git rev-parse --show-toplevel 2>/dev/null; or echo $PWD)
+
+  # Grant read access to the repository root so a tool started in a subdirectory can still
+  # read repo-level files it walks up to, such as AGENTS.md.
+  set -l repo_read_args
+  if test -n "$wage_root"; and not test "$wage_root" = "$PWD"
+    set repo_read_args --read $wage_root
+  end
+
   if test -f "$wage_root/.wage.config"
     for line in (cat "$wage_root/.wage.config")
       set line (string trim -- $line)
@@ -55,5 +63,7 @@ function sandbox
         --unshare-cgroup-try \
         --die-with-parent \
         -- \
-        (mise -C $HOME which nono) run --silent --no-diagnostics --profile $profile --allow-cwd -- $target_cmd
+        (mise -C $HOME which nono) run --silent --no-diagnostics --profile $profile --allow-cwd \
+        $repo_read_args \
+        -- $target_cmd
 end
