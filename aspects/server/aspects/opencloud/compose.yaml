@@ -15,13 +15,23 @@ services:
     env_file:
       - path: ${XDG_CONFIG_HOME}/opencloud/secrets.env
         required: false
+    # Kernel cmdline disables cgroup memory, so Docker cannot cap this container;
+    # the Go runtime's soft limit is the only guard against host-wide thrash.
     environment:
+      GOMEMLIMIT: "6GiB"
       OC_URL: "${OC_URL:?}"
       OC_INSECURE: "false"
       PROXY_TLS: "false"
       IDM_CREATE_DEMO_USERS: "false"
       SSL_CERT_DIR: /etc/ssl/certs:/etc/ssl/caddy
       CADDY_ROOT_CA_SHA256: "${CADDY_ROOT_CA_SHA256}"
+    # Upstream logs an error per assimilated file; bound it so a flood cannot
+    # compete with storage writes or fill the disk.
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     volumes:
       - ${XDG_DATA_HOME}/opencloud/config:/etc/opencloud
       - ${XDG_DATA_HOME}/opencloud/data:/var/lib/opencloud
