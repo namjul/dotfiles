@@ -8,9 +8,12 @@ services:
       - "${HOMELAB_GID:?}"
     environment:
       APP_URL: "${BESZEL_APP_URL:?}"
+      USER_CREATION: "true"
+      SSL_CERT_DIR: /etc/ssl/certs:/etc/ssl/caddy
     volumes:
       - ${XDG_DATA_HOME}/beszel/data:/beszel_data
       - ${XDG_DATA_HOME}/beszel/socket:/beszel_socket
+      - ${XDG_DATA_HOME}/caddy/pki/authorities/local/root.crt:/etc/ssl/caddy/root.crt:ro
     healthcheck:
       test: ["CMD", "/beszel", "health", "--url", "http://localhost:8090"]
       interval: 30s

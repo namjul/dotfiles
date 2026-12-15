@@ -1,0 +1,50 @@
+# Loaded via aspects/server/.mise/conf.d/authelia -> this folder (config_root).
+
+[vars]
+AUTHELIA_VERSION = "4.39.28"
+
+[bootstrap.files."/etc/caddy/conf.d/authelia.caddy"]
+source = "caddyfile"
+template = true
+
+[bootstrap.files."/root/.config/health/config/authelia.yaml"]
+source = "health.yaml"
+template = true
+
+[bootstrap.files."/root/.config/authelia/configuration.yml"]
+source = "configuration.yml"
+template = true
+mode = "0600"
+
+[bootstrap.directories."/root/.config/authelia"]
+mode = "0700"
+
+[bootstrap.directories."/root/.config/authelia/secrets"]
+mode = "0700"
+
+[bootstrap.directories."/root/.config/authelia/compose"]
+mode = "0755"
+
+[bootstrap.directories."/root/.local/share/authelia"]
+mode = "0700"
+
+[bootstrap.files."/root/.config/authelia/compose/compose.yaml"]
+source = "compose.yaml"
+
+[bootstrap.files."/root/.config/authelia/compose.env"]
+template = true
+mode = "0600"
+content = """
+XDG_CONFIG_HOME={{ vars.XDG_CONFIG_HOME }}
+XDG_DATA_HOME={{ vars.XDG_DATA_HOME }}
+AUTHELIA_VERSION={{ vars.AUTHELIA_VERSION }}
+"""
+
+[bootstrap.compose.authelia]
+project_dir = "/root/.config/authelia/compose"
+files = ["compose.yaml"]
+env_files = ["/root/.config/authelia/compose.env"]
+project_name = "authelia"
+state = "running"
+remove_orphans = true
+depends_on = ["service:docker"]

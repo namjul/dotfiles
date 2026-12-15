@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+#MISE description="Hash Authelia plaintexts from sops (admin password, client secrets) with the Authelia image on SERVER and store the results back in sops"
+#MISE tools={sops="latest", jq="latest"}
+set -euo pipefail
+
+# Run after authelia:keygen and the first converge (needs Docker on SERVER), and
+# again whenever admin_password or a *_client_secret changes or a client is added.
+# The stored hashes are not checked against their plaintext; re-run this by hand.
+
+cd "${MISE_CONFIG_ROOT}"
+secret_file="secrets/authelia.yml"
+clients="beszel"
+
+if [[ ! -f "${secret_file}" ]]; then
+  echo "Missing ${secret_file}. Run: mise run authelia:keygen" >&2
+  exit 1
+fi
+
+version="$(sed -n 's/^AUTHELIA_VERSION = "\(.*\)"/\1/p' aspects/authelia/mise.toml)"
+domain="$(sed -n 's/^DNS_DOMAIN = "\(.*\)"/\1/p' aspects/dns/mise.toml)"
+[[ -n "${version}" ]] || { echo "AUTHELIA_VERSION not found in aspects/authelia/mise.toml" >&2; exit 1; }
+[[ -n "${domain}" ]] || { echo "DNS_DOMAIN not found in aspects/dns/mise.toml" >&2; exit 1; }
+
+ssh root@$SERVER 'command -v docker >/dev/null' || { echo "docker missing on ${SERVER}. Run: mise run converge" >&2; exit 1; }
+
+secret() {
+  sops -d --extract "[\"$1\"]" "${secret_file}"
+}
+
+store() {
+  local key="$1" value="$2"
+  sops --set "[\"${key}\"] $(printf %s "${value}" | jq -Rs .)" "${secret_file}"
+}
+
+# Plaintext goes over ssh stdin, not ssh argv.
+hash_on_server() {
+  local algorithm="$1" key="$2"
+  { secret "${key}"; printf '\n'; } | ssh root@$SERVER \
+    "IFS= read -r p; docker run --rm authelia/authelia:${version} authelia crypto hash generate ${algorithm} --password \"\$p\"" \
+    | sed -e 's/^Digest: //'
+}
+
+# --- Client digests -> <client>_client_digest --------------------------------
+
+for client in ${clients}; do
+  digest="$(hash_on_server pbkdf2 "${client}_client_secret")"
+  case "${digest}" in
+    '$pbkdf2-sha512$'*) ;;
+    *) echo "unexpected ${client} client digest: ${digest:0:20}..." >&2; exit 1 ;;
+  esac
+  store "${client}_client_digest" "${digest}"
+  echo "Stored ${client}_client_digest"
+done
+
+# --- Admin password hash -> users_database -----------------------------------
+
+admin_user="$(secret admin_username)"
+hash="$(hash_on_server argon2 admin_password)"
+case "${hash}" in
+  '$argon2id$'*) ;;
+  *) echo "unexpected admin password hash: ${hash:0:20}..." >&2; exit 1 ;;
+esac
+
+store users_database "users:
+  ${admin_user}:
+    displayname: '${admin_user}'
+    email: '${admin_user}@${domain}'
+    password: '${hash}'
+    groups:
+      - admins
+"
+echo "Stored users_database (admin '${admin_user}')"
+echo "Next: mise run authelia:push-secrets, then commit ${secret_file}."

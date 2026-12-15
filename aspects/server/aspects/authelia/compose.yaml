@@ -1,0 +1,20 @@
+services:
+  authelia:
+    container_name: authelia
+    image: docker.io/authelia/authelia:${AUTHELIA_VERSION:?}
+    ports:
+      - "127.0.0.1:9091:9091"
+    environment:
+      X_AUTHELIA_CONFIG_FILTERS: template
+      AUTHELIA_SESSION_SECRET_FILE: /secrets/session
+      AUTHELIA_STORAGE_ENCRYPTION_KEY_FILE: /secrets/storage_encryption
+      AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET_FILE: /secrets/reset_password
+      AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET_FILE: /secrets/oidc_hmac
+    volumes:
+      - ${XDG_CONFIG_HOME}/authelia/configuration.yml:/config/configuration.yml:ro
+      - ${XDG_CONFIG_HOME}/authelia/users_database.yml:/config/users_database.yml:ro
+      - ${XDG_CONFIG_HOME}/authelia/secrets:/secrets:ro
+      - ${XDG_DATA_HOME}/authelia:/data
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
