@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-#MISE description="Generate Authelia secrets and the initial admin into sops-encrypted secrets/authelia.yml (laptop-only)"
+#MISE description="Generate Authelia secrets into sops-encrypted secrets/authelia.yml (laptop-only)"
 #MISE tools={sops="latest"}
-#MISE interactive=true
 set -euo pipefail
 
 cd "${MISE_CONFIG_ROOT}"
@@ -10,23 +9,10 @@ secret_file="secrets/authelia.yml"
 
 if [[ -f "${secret_file}" ]]; then
   echo "${secret_file} already exists; not overwriting."
-  echo "Admin user: $(sops -d --extract '["admin_username"]' "${secret_file}")"
   exit 0
 fi
 
 command -v openssl >/dev/null || { echo "openssl is required" >&2; exit 1; }
-
-echo -n "Admin username [admin]: " >&2
-IFS= read -r admin_user
-admin_user="${admin_user:-admin}"
-
-echo -n "Admin password (leave blank to generate; input hidden): " >&2
-IFS= read -rs admin_pass
-echo >&2
-if [[ -z "${admin_pass}" ]]; then
-  admin_pass="$(openssl rand -hex 16)"
-  echo "Generated admin password (also stored in ${secret_file})." >&2
-fi
 
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "${tmpdir}"' EXIT
@@ -43,12 +29,9 @@ chmod 600 "${tmpdir}/jwks.pem"
   printf 'jwks_private_key: |\n'
   sed 's/^/  /' "${tmpdir}/jwks.pem"
   printf 'beszel_client_secret: %s\n' "$(openssl rand -hex 32)"
-  printf 'admin_username: %s\n' "${admin_user}"
-  printf 'admin_password: %s\n' "${admin_pass}"
 } > "${tmpdir}/authelia.yml"
-unset admin_pass
 
 mkdir -p secrets
 sops --config "${repo_root}/.sops.yaml" --encrypt --input-type yaml --output-type yaml "${tmpdir}/authelia.yml" > "${secret_file}"
 echo "Created sops-encrypted ${secret_file} (commit it to git)."
-echo "Next: mise run converge, then mise run authelia:hash, then mise run authelia:push-secrets."
+echo "Next: mise run converge, mise run authelia:hash, mise run authelia:push-secrets, then create users in users_database.yml (see aspects/authelia/CONTEXT.md)."

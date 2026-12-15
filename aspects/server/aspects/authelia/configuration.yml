@@ -24,7 +24,7 @@ totp:
 
 authentication_backend:
   file:
-    path: '/config/users_database.yml'
+    path: '/data/users_database.yml'
     password:
       algorithm: 'argon2'
       argon2:

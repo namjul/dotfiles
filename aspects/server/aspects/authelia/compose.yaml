@@ -12,7 +12,6 @@ services:
       AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET_FILE: /secrets/oidc_hmac
     volumes:
       - ${XDG_CONFIG_HOME}/authelia/configuration.yml:/config/configuration.yml:ro
-      - ${XDG_CONFIG_HOME}/authelia/users_database.yml:/config/users_database.yml:ro
       - ${XDG_CONFIG_HOME}/authelia/secrets:/secrets:ro
       - ${XDG_DATA_HOME}/authelia:/data
     security_opt:
