@@ -7,6 +7,11 @@
   "workdir": {
     "access": "readwrite"
   },
+  "environment": {
+    "set_vars": {
+      "SANDBOX_PROFILE": "pi"
+    }
+  },
   "filesystem": {
     "allow": [
       "$HOME/.pi/agent",

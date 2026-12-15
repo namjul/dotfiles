@@ -5,6 +5,9 @@
     "description": "Pi sandbox keyed only to the homelab: SSH reaches its host, HTTP(S) only homelab domains"
   },
   "environment": {
+    "set_vars": {
+      "SANDBOX_PROFILE": "pi-homelab"
+    },
     "deny_vars": [
       "SSH_AUTH_SOCK"
     ]
