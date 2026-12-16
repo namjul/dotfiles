@@ -1,0 +1,24 @@
+directives:
+  child-src:
+    - "'self'"
+  connect-src:
+    - "'self'"
+    - "blob:"
+    - "https://auth.{{ vars.DNS_DOMAIN }}/"
+  default-src:
+    - "'none'"
+  font-src:
+    - "'self'"
+  frame-src:
+    - "'self'"
+    - "blob:"
+    - "https://auth.{{ vars.DNS_DOMAIN }}/"
+  img-src:
+    - "'self'"
+    - "data:"
+    - "blob:"
+  script-src:
+    - "'self'"
+  style-src:
+    - "'self'"
+    - "'unsafe-inline'"

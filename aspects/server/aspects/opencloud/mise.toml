@@ -40,6 +40,17 @@ content = """
 {{ exec(command='cat /root/.local/share/caddy/pki/authorities/local/root.crt 2>/dev/null || true') }}
 """
 
+[bootstrap.files."/root/.config/opencloud/csp.yaml"]
+source = "csp.yaml"
+template = true
+group = "homelab"
+mode = "0640"
+
+[bootstrap.files."/root/.config/opencloud/proxy.yaml"]
+source = "proxy.yaml"
+group = "homelab"
+mode = "0640"
+
 [bootstrap.files."/root/.config/opencloud/compose.env"]
 template = true
 mode = "0600"
@@ -50,6 +61,7 @@ HOMELAB_GID={{ exec(command='getent group homelab | cut -d: -f3') }}
 DNS_SERVER_IP={{ vars.DNS_SERVER_IP }}
 OPENCLOUD_VERSION={{ vars.OPENCLOUD_VERSION }}
 OC_URL=https://opencloud.{{ vars.DNS_DOMAIN }}
+OC_OIDC_ISSUER=https://auth.{{ vars.DNS_DOMAIN }}
 CADDY_ROOT_CA_SHA256={{ exec(command='sha256sum /root/.local/share/caddy/pki/authorities/local/root.crt 2>/dev/null | cut -d" " -f1') }}
 """
 

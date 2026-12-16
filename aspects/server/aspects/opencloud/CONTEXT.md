@@ -15,18 +15,12 @@ mise run converge
 
 The image version is pinned in `mise.toml` (`OPENCLOUD_VERSION`). The container runs as `1000:HOMELAB_GID` so it can read and write the `homelab`-group host directories (`2770`).
 
-## First-run admin password
+## Authentication (Authelia OIDC)
 
-No credentials are committed to this repository. On first boot (`opencloud init`), OpenCloud either reads `IDM_ADMIN_PASSWORD` from an optional host-local `/root/.config/opencloud/secrets.env` (`0600`) or generates a random password and prints it once in the container logs:
+OpenCloud disables its built-in IDP (`OC_EXCLUDE_RUN_SERVICES=idp`) and authenticates through Authelia at **`https://auth.homelab.xyz`** using the public PKCE client `opencloud-web` (no client secret). Access tokens are verified via Authelia's userinfo endpoint (`PROXY_OIDC_ACCESS_TOKEN_VERIFY_METHOD=none`), accounts are auto-provisioned on first login from `preferred_username`, and `csp.yaml` allows browser requests and silent-refresh iframes to `auth.homelab.xyz`.
 
-```bash
-ssh root@$SERVER 'docker logs opencloud'
-```
+Roles are mapped from Authelia's `groups` claim in `proxy.yaml`: `admins` -> `admin`, `users` -> `user`. If OpenCloud was initialized before enabling OIDC and does not switch to Authelia after converging, inspect or remove `$XDG_DATA_HOME/opencloud/config/opencloud.yaml` and restart the container.
 
-After initialization, change the password in the web UI (*Settings > Security*) or reset it via:
-
-```bash
-ssh -t root@$SERVER 'docker exec -it opencloud opencloud idm resetpassword'
-```
+Each OpenCloud client has a fixed client ID, so the Android app (`OpenCloudAndroid`, redirect `oc://android.opencloud.eu`) is registered as its own public client in its aspect, not `opencloud-web`; the desktop (`OpenCloudDesktop`) and iOS (`OpenCloudIOS`) IDs are not registered until those apps are used. Android discovers its scopes through WebFinger, and `compose.yaml` widens the default to include `groups` so role assignment matches the web app.
 
 The internal Caddy CA must be trusted on the client, as described in `../caddy/CONTEXT.md`.
