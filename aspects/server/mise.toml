@@ -216,6 +216,19 @@ cd "${MISE_CONFIG_ROOT}"
 mise bootstrap remote homelab --remote-env homelab --yes -q
 """
 
+[tasks.bootstrap]
+description = 'Post-bootstrap host settings that files, packages and services cannot express'
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Raspberry Pi OS ships Europe/London; the host is in Vienna.
+if [[ "$(timedatectl show -p Timezone --value)" != "Europe/Vienna" ]]; then
+  timedatectl set-timezone Europe/Vienna
+  echo "timezone -> Europe/Vienna"
+fi
+"""
+
 [tasks."os:upgrade"]
 description = 'Run apt full-upgrade and autoremove on SERVER'
 run = """
