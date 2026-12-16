@@ -9,7 +9,6 @@ description: "Rules for documentation, including one source of truth per fact, w
 # Documentation
 
 - Give each fact one source of truth. Do not duplicate information in text.
-- Do not use code comments.
 - Match a document's length to what its purpose needs: cover the substance, without filler sections, repeated summaries, or boilerplate.
 
 ## Documents
