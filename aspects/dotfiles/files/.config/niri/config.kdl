@@ -427,9 +427,8 @@ binds {
     // ── Utilities ────────────────────────────────────────────────────
     Mod+Shift+T hotkey-overlay-title="Toggle dark mode" { spawn "darkman" "toggle"; }
     Mod+Ctrl+Q hotkey-overlay-title="Calculator: omacalc" { spawn-sh "omacalc"; }
-    Mod+G hotkey-overlay-title="Writing tools: translateonthego" { spawn "translateonthego"; }
     Mod+Z hotkey-overlay-title="Do not disturb" { spawn "do-not-disturb"; }
-    Mod+Shift+Y hotkey-overlay-title="Writing tool" { spawn "writing-tool"; }
+    Mod+G hotkey-overlay-title="Writing tool" { spawn "writing-tool"; }
 
     // ── Column width & edges ───────────────────────────────────────
     Mod+Home { focus-column-first; }
