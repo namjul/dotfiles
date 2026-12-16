@@ -21,8 +21,5 @@
   ],
   "hideThinkingBlock": true,
   "showCacheMissNotices": false,
-  "compaction": {
-    "reserveTokens": 54400
-  },
   "lastChangelogVersion": "1.6.0"
 }
