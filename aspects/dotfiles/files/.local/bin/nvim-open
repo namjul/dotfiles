@@ -2,13 +2,29 @@
 # nvim-open <url>: open a file:// URL (optionally suffixed #LINE[:COL] or
 # #LLINE[:COL]) in a registered interactive nvim (preferring a neighbouring
 # tmux pane); any other URL is handed to xdg-open.
+#
+# === Design notes =========================================================
+#
+# Registry. Each nvim with a server writes $XDG_RUNTIME_DIR/nvim-instances/<pid>
+# with two lines: the server socket and its tmux pane id (`namjul.remote`). The
+# file's mtime is bumped whenever the instance gains focus, so newest-first
+# ordering approximates most-recently-used, and the pid in the name gives a
+# liveness check that costs no nvim spawn.
+#
+# Target order: $NVIM (we were called from inside nvim) -> nearest nvim in the
+# clicked pane's tmux window -> most recently focused nvim anywhere -> a new
+# terminal. Every step logs its verdict, because a click that opens the wrong
+# buffer leaves nothing else behind to debug.
 
 set -u
 
 log_dir="${XDG_STATE_HOME:-$HOME/.local/state}/nvim-open"
+log_file="$log_dir/log"
 registry_dir="${XDG_RUNTIME_DIR:-/tmp}/nvim-instances"
-mkdir -p "$log_dir"
-log() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*" >>"$log_dir/log"; }
+mkdir -p "$log_dir" 2>/dev/null || true
+log() {
+  printf '[%s %d] %s\n' "$(date '+%H:%M:%S')" "$$" "$*" >>"$log_file" 2>/dev/null
+}
 
 fail() {
   log "fail: $*"
@@ -102,16 +118,32 @@ parse_url() {
   [ -n "$url_col" ] || url_col=1
 }
 
+# Deliberately loud in the log when it fails: a dead socket is the common
+# case here, and its stderr is the only evidence of why nothing was opened.
 probe() {
-  timeout 0.2 nvim --server "$1" --remote-expr '1+1' >/dev/null 2>&1
+  timeout 0.2 nvim --server "$1" --remote-expr '1+1' >/dev/null 2>>"$log_file"
 }
 
+# Entries are named after the nvim pid, so a dead instance is recognised with
+# kill(2) and dropped without paying for a probe that can only time out.
 live_socket() {
-  local entry="$1" sock="$2"
+  local entry="$1" sock="$2" pid
+  pid="${entry##*/}"
+  case "$pid" in
+    '' | *[!0-9]*) ;;
+    *)
+      if ! kill -0 "$pid" 2>/dev/null; then
+        log "stale entry $pid, removing"
+        rm -f "$entry"
+        return 1
+      fi
+      ;;
+  esac
   if [ -n "$sock" ] && [ -S "$sock" ] && probe "$sock"; then
     printf '%s\n' "$sock"
     return 0
   fi
+  log "entry $pid unresponsive, removing"
   rm -f "$entry"
   return 1
 }
@@ -152,6 +184,7 @@ sibling_socket() {
     [ -n "$row" ] || continue
     read -r pane_id pane_left pane_top <<<"$row"
     sock=$(socket_for_pane "$pane_id") || continue
+    log "nearest pane $pane_id -> $sock"
     printf '%s\n' "$sock"
     return 0
   done < <(printf '%s\n' "$rows" | awk -v src_left="$src_left" -v src_top="$src_top" \
@@ -173,7 +206,10 @@ global_socket() {
     [ -f "$entry" ] || continue
     sock=''
     IFS= read -r sock <"$entry"
-    live_socket "$entry" "$sock" && return 0
+    if live_socket "$entry" "$sock"; then
+      log "most recently focused -> $sock"
+      return 0
+    fi
   done < <(stat -c '%.Y %n' "$registry_dir"/* 2>/dev/null | sort -rn | cut -d' ' -f2-)
   return 1
 }
@@ -182,7 +218,18 @@ dispatch() {
   local b64
   b64=$(printf '%s' "$url_path" | base64 | tr -d '\n')
   timeout 2 nvim --server "$1" --remote-expr \
-    "v:lua.require('namjul.remote').open_b64('$b64',$url_line,$url_col)" >/dev/null 2>&1
+    "v:lua.require('namjul.remote').open_b64('$b64',$url_line,$url_col)" \
+    >/dev/null 2>>"$log_file"
+}
+
+# nvim would show a binary as a wall of escapes; the click meant "show me this
+# file", so hand it to the desktop opener instead.
+handoff_if_binary() {
+  local encoding
+  encoding=$(file --brief --mime-encoding "$url_path" 2>/dev/null) || encoding=''
+  [ "$encoding" = 'binary' ] || return 0
+  log "binary content, handing to xdg-open: $url_path"
+  exec xdg-open "$url_path"
 }
 
 fallback() {
@@ -200,12 +247,17 @@ main() {
 
   local url="$1" sock=''
   log "argv='$*' TMUX='${TMUX:-}' TMUX_PANE='${TMUX_PANE:-}'"
+  # The launcher inherits whatever PATH the terminal server was started with;
+  # name it when a tool is missing rather than failing halfway through.
+  command -v nvim >/dev/null 2>&1 || fail "nvim not on PATH ($PATH)"
   parse_url "$url" || exec xdg-open "$url"
   [ -e "$url_path" ] || fail "no such file: $url_path"
   log "url='$url' path='$url_path' line=$url_line col=$url_col"
+  handoff_if_binary
 
   if [ -n "${NVIM:-}" ] && probe "$NVIM"; then
     sock="$NVIM"
+    log "target: \$NVIM"
   elif sock=$(sibling_socket); then
     :
   elif sock=$(global_socket); then
@@ -216,6 +268,7 @@ main() {
     log "opened in $sock"
     exit 0
   fi
+  log "no usable nvim target"
   fallback
 }
 
