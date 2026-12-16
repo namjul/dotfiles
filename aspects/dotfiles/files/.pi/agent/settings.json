@@ -9,9 +9,9 @@
   ],
   "defaultThinkingLevel": "high",
   "defaultProvider": "openrouter",
-  "defaultModel": "deepseek/deepseek-v4.1-flash-1017",
+  "defaultModel": "deepseek/deepseek-v4.1-flash-1214",
   "enabledModels": [
-    "openrouter/deepseek/deepseek-v4.1-flash-1017"
+    "openrouter/deepseek/deepseek-v4.1-flash-1214"
   ],
   "packages": [
     "npm:@earendil-works/pi-voice"
