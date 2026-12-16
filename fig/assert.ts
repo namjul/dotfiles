@@ -16,6 +16,8 @@ function assertImpl(
   message: string = "Condition not met",
 ): asserts condition {
   if (!condition) {
+    // Break into an attached debugger before the assertion throws.
+    // deno-lint-ignore no-debugger
     debugger;
     fail(message);
   }
