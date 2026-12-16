@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# nvim-open <url>: open a file:// URL (optionally suffixed #LINE[:COL]) in a
-# registered interactive nvim (preferring a neighbouring tmux pane); any other
-# URL is handed to xdg-open.
+# nvim-open <url>: open a file:// URL (optionally suffixed #LINE[:COL] or
+# #LLINE[:COL]) in a registered interactive nvim (preferring a neighbouring
+# tmux pane); any other URL is handed to xdg-open.
 
 set -u
 
@@ -53,8 +53,9 @@ percent_decode() {
 }
 
 # Split an argument into a filesystem path plus an optional #line[:col]
-# fragment. Accepts file:///path, file://<hostname>/path, and the bare path
-# that foot substitutes for file:// URIs. Returns 1 for any other URI scheme.
+# fragment, where line may carry the GitHub-style L prefix (#L59). Accepts
+# file:///path, file://<hostname>/path, and the bare path that foot substitutes
+# for file:// URIs. Returns 1 for any other URI scheme.
 parse_url() {
   local url="$1" rest tail line col quoted=''
   case "$url" in
@@ -71,6 +72,8 @@ parse_url() {
   case "$rest" in
     *'#'*)
       tail="${rest##*#}"
+      # Accept both #59 and the GitHub-style #L59.
+      tail="${tail#[Ll]}"
       line="${tail%%:*}"
       col=''
       case "$tail" in
