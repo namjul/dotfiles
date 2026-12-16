@@ -3,8 +3,12 @@ if test -f "$HOME/.local/state/mise-color-theme"
   set -gx MISE_COLOR_THEME (command cat "$HOME/.local/state/mise-color-theme")
 end
 
-export OPENCLOUD_DIR="$HOME/OpenCloud/Personal"
-export DATA_BACKUP="$OPENCLOUD_DIR/backup"
+# Synced storage. Only this line names the provider; moving to another sync
+# client means changing SYNC_DIR and nothing else.
+export SYNC_DIR="$HOME/OpenCloud/Personal"
+# Roles inside it, independent of who syncs it.
+export DATA_PRIMARY="$SYNC_DIR/data" # authoritative copy; local dirs symlink here
+export DATA_BACKUP="$SYNC_DIR/backup" # point-in-time snapshots of DATA_PRIMARY
 export NOTES_MEMEX="$HOME/Memex"
 
 # https://specifications.freedesktop.org/basedir-spec/basedir-spec-latest.html
