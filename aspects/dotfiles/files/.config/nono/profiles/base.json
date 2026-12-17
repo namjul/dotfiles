@@ -21,7 +21,9 @@
   "environment": {
     "set_vars": {
       "IN_SANDBOX": "1",
-      "NPM_CONFIG_CACHE": "$HOME/.cache/npm"
+      "NPM_CONFIG_CACHE": "$HOME/.cache/npm",
+      "AGENT_BROWSER_ARGS": "--no-sandbox",
+      "AGENT_BROWSER_SOCKET_DIR": "$HOME/.cache/agent-browser"
     }
   },
   "filesystem": {
@@ -32,6 +34,7 @@
     ],
     "read": [
       "/proc",
+      "/sys/bus/pci/devices",
       "$HOME/.config/ripgrep",
       "$HOME/opt/nvim",
       "$HOME/.config/nvim"

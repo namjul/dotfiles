@@ -12,7 +12,8 @@
       "command": "aubx",
       "args": [
         "chrome-devtools-mcp@1.14.0",
-        "--executablePath=/usr/bin/chromium"
+        "--executablePath=/usr/bin/chromium",
+        "--chromeArg=--no-sandbox"
       ]
     },
     "daisyui-github": {

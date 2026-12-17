@@ -22,6 +22,7 @@ node = { version = "24", postinstall = "npm install -g http-server @earendil-wor
 "npm:typescript" = "7.0.2"
 "npm:zx" = "8.8.5"
 "npm:@antfu/ni" = "30.5.0"
+"npm:agent-browser" = "0.45.1"
 lua = "5.5.0"
 python = "3.12"
 pipx = "1.11.1"
