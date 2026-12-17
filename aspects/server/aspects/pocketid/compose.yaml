@@ -1,0 +1,24 @@
+services:
+  pocket-id:
+    container_name: pocketid
+    image: ghcr.io/pocket-id/pocket-id:${POCKETID_VERSION:?}
+    user: "65532:${HOMELAB_GID:?}"
+    ports:
+      - "127.0.0.1:1411:1411"
+    environment:
+      APP_URL: "${APP_URL:?}"
+      ENCRYPTION_KEY_FILE: /secrets/encryption_key
+      TRUST_PROXY: "true"
+    volumes:
+      - ${XDG_CONFIG_HOME}/pocketid/secrets:/secrets:ro
+      - ${XDG_DATA_HOME}/pocketid:/app/data
+      - ${XDG_CACHE_HOME}/pocketid:/app/cache
+    healthcheck:
+      test: ["CMD", "/app/pocket-id", "healthcheck"]
+      interval: 1m30s
+      timeout: 5s
+      retries: 2
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped

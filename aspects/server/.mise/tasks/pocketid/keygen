@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+#MISE description="Generate Pocket ID encryption key into sops-encrypted secrets/pocketid.yml (laptop-only)"
+#MISE tools={sops="latest"}
+set -euo pipefail
+
+cd "${MISE_CONFIG_ROOT}"
+repo_root="$(git rev-parse --show-toplevel)"
+secret_file="secrets/pocketid.yml"
+
+if [[ -f "${secret_file}" ]]; then
+  echo "${secret_file} already exists; not overwriting."
+  exit 0
+fi
+
+command -v openssl >/dev/null || { echo "openssl is required" >&2; exit 1; }
+
+tmpdir="$(mktemp -d)"
+trap 'rm -rf "${tmpdir}"' EXIT
+chmod 700 "${tmpdir}"
+
+printf 'encryption_key: %s\n' "$(openssl rand -base64 32)" > "${tmpdir}/pocketid.yml"
+
+mkdir -p secrets
+sops --config "${repo_root}/.sops.yaml" --encrypt --input-type yaml --output-type yaml "${tmpdir}/pocketid.yml" > "${secret_file}"
+echo "Created sops-encrypted ${secret_file} (commit it to git)."
+echo "Next: mise run pocketid:push-secrets, then mise run converge."

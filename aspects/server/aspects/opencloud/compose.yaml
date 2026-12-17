@@ -37,7 +37,7 @@ services:
       WEB_OIDC_CLIENT_ID: "opencloud-web"
       WEB_OIDC_SCOPE: "openid profile email groups offline_access"
       # The Android app discovers scopes here and defaults to `openid profile email
-      # offline_access`; without `groups` the server cannot map Authelia roles.
+      # offline_access`; without `groups` the server cannot map Pocket ID roles.
       WEBFINGER_ANDROID_OIDC_CLIENT_SCOPES: "openid profile email groups offline_access"
       IDM_CREATE_DEMO_USERS: "false"
       SSL_CERT_DIR: /etc/ssl/certs:/etc/ssl/caddy

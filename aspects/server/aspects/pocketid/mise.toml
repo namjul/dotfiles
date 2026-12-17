@@ -1,0 +1,54 @@
+# Loaded via aspects/server/.mise/conf.d/pocketid -> this folder (config_root).
+
+[vars]
+POCKETID_VERSION = "v3.1.0"
+
+[bootstrap.files."/etc/caddy/conf.d/pocketid.caddy"]
+source = "caddyfile"
+template = true
+
+[bootstrap.files."/root/.config/health/config/pocketid.yaml"]
+source = "health.yaml"
+template = true
+
+[bootstrap.directories."/root/.config/pocketid"]
+mode = "0700"
+
+[bootstrap.directories."/root/.config/pocketid/secrets"]
+group = "homelab"
+mode = "0750"
+
+[bootstrap.directories."/root/.config/pocketid/compose"]
+mode = "0755"
+
+[bootstrap.directories."/root/.local/share/pocketid"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.directories."/root/.cache/pocketid"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.files."/root/.config/pocketid/compose/compose.yaml"]
+source = "compose.yaml"
+
+[bootstrap.files."/root/.config/pocketid/compose.env"]
+template = true
+mode = "0600"
+content = """
+XDG_CONFIG_HOME={{ vars.XDG_CONFIG_HOME }}
+XDG_DATA_HOME={{ vars.XDG_DATA_HOME }}
+XDG_CACHE_HOME={{ vars.XDG_CACHE_HOME }}
+HOMELAB_GID={{ exec(command='getent group homelab | cut -d: -f3') }}
+POCKETID_VERSION={{ vars.POCKETID_VERSION }}
+APP_URL=https://auth.{{ vars.DNS_DOMAIN }}
+"""
+
+[bootstrap.compose.pocketid]
+project_dir = "/root/.config/pocketid/compose"
+files = ["compose.yaml"]
+env_files = ["/root/.config/pocketid/compose.env"]
+project_name = "pocketid"
+state = "running"
+remove_orphans = true
+depends_on = ["service:docker"]

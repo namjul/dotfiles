@@ -1,0 +1,7 @@
+endpoints:
+  - name: pocketid
+    group: homelab
+    url: "https://auth.{{ vars.DNS_DOMAIN }}/healthz"
+    interval: 60s
+    conditions:
+      - "[STATUS] == 204"

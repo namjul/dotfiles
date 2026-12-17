@@ -15,11 +15,11 @@ mise run converge
 
 The image version is pinned in `mise.toml` (`OPENCLOUD_VERSION`). The container runs as `1000:HOMELAB_GID` so it can read and write the `homelab`-group host directories (`2770`).
 
-## Authentication (Authelia OIDC)
+## Authentication (Pocket ID OIDC)
 
-OpenCloud disables its built-in IDP (`OC_EXCLUDE_RUN_SERVICES=idp`) and authenticates through Authelia at **`https://auth.homelab.xyz`** using the public PKCE client `opencloud-web` (no client secret). Access tokens are verified via Authelia's userinfo endpoint (`PROXY_OIDC_ACCESS_TOKEN_VERIFY_METHOD=none`), accounts are auto-provisioned on first login from `preferred_username`, and `csp.yaml` allows browser requests and silent-refresh iframes to `auth.homelab.xyz`.
+OpenCloud disables its built-in IDP (`OC_EXCLUDE_RUN_SERVICES=idp`) and authenticates through Pocket ID at **`https://auth.homelab.xyz`** using the public PKCE client `opencloud-web` (no client secret). Access tokens are verified via Pocket ID's userinfo endpoint (`PROXY_OIDC_ACCESS_TOKEN_VERIFY_METHOD=none`), accounts are auto-provisioned on first login from `preferred_username`, and `csp.yaml` allows browser requests and silent-refresh iframes to `auth.homelab.xyz`.
 
-Roles are mapped from Authelia's `groups` claim in `proxy.yaml`: `admins` -> `admin`, `users` -> `user`. If OpenCloud was initialized before enabling OIDC and does not switch to Authelia after converging, inspect or remove `$XDG_DATA_HOME/opencloud/config/opencloud.yaml` and restart the container.
+Roles are mapped from Pocket ID's `groups` claim in `proxy.yaml`: `admins` -> `admin`, `users` -> `user`. If OpenCloud was initialized before enabling OIDC and does not switch to Pocket ID after converging, inspect or remove `$XDG_DATA_HOME/opencloud/config/opencloud.yaml` and restart the container.
 
 Each OpenCloud client has a fixed client ID, so the Android app (`OpenCloudAndroid`, redirect `oc://android.opencloud.eu`) is registered as its own public client in its aspect, not `opencloud-web`; the desktop (`OpenCloudDesktop`) and iOS (`OpenCloudIOS`) IDs are not registered until those apps are used. Android discovers its scopes through WebFinger, and `compose.yaml` widens the default to include `groups` so role assignment matches the web app.
 
