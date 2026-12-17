@@ -39,3 +39,8 @@ Shows `Sandbox ✔` in the TUI footer when `IN_SANDBOX` is non-empty, followed b
 ### `web-search.ts`
 
 Registers a `web_search` tool that queries the [Kagi Search API](https://help.kagi.com/kagi/api/search.html). It needs `KAGI_API_TOKEN` in the environment. Each query costs $12 per 1,000 searches. The tool takes a query and returns titles, URLs, and snippets.
+
+
+## Ideas for new extensions
+
+- warn if cache is cold and a fresh load would happen. especially when resuming a session. ref: https://github.com/aleblanc/cold-cache-guard
