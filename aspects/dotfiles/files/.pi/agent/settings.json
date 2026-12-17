@@ -20,6 +20,5 @@
     "~/.agents/skills"
   ],
   "hideThinkingBlock": true,
-  "showCacheMissNotices": false,
-  "lastChangelogVersion": "1.6.0"
+  "lastChangelogVersion": "1.10.0"
 }
