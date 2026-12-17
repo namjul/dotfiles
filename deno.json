@@ -1,4 +1,9 @@
 {
+  "exclude": [
+    "aspects/dotfiles/files",
+    "aspects/server/archive",
+    "aspects/server/aspects/smarthome"
+  ],
   "imports": {
     "@std/path": "jsr:@std/path@^1.1.4",
     "@std/cli": "jsr:@std/cli@^1.0.0",
