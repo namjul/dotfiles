@@ -37,7 +37,8 @@
       "/sys/bus/pci/devices",
       "$HOME/.config/ripgrep",
       "$HOME/opt/nvim",
-      "$HOME/.config/nvim"
+      "$HOME/.config/nvim",
+      "$HOME/.config/glab-cli"
     ],
     "read_file": [
       "$HOME/.config/mise/config.toml",
