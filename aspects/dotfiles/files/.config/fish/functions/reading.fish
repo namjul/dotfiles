@@ -15,10 +15,8 @@ function reading --description 'Fetch a URL and save a 1:1 reading note in memex
 
   cd $memex; or return 1
 
-  command pi -p -a --no-session $pi_args \
-    "/skill:browser-tools save this URL as a memex reading note. Match person.*.*.md format. Resolve author from existing memex notes first — they may live as person.<slug>, <slug>, or wikilinks elsewhere; use that slug, not a new person.*.md.
+  pi -p -a --no-session $pi_args \
+    "/skill:agent-browser save $url as a reading note in \$NOTES_MEMEX (read \$NOTES_MEMEX/AGENTS.md first for conventions). Match person.*.*.md format. Resolve author from existing notes in \$NOTES_MEMEX first — they may live as person.<slug>, <slug>, or wikilinks elsewhere; use that slug, not a new person.*.md.
 
-Body: article 1:1 from the link. Prefix fields: title, author, date, source (add status: unread only for reading.* fallback). Path: person.<author-slug>.<article-slug>.md when author is known; else reading.<article-slug>.md. Search memex for related notes, wikilink matches inline, end with ## Lookup (source URL, existing author note or stub, related backlinks).
-
-$url"
+Body: article 1:1 from the link. Prefix fields: title, author, date, source (add status: unread only for reading.* fallback). Path: person.<author-slug>.<article-slug>.md when author is known; else reading.<article-slug>.md. Search \$NOTES_MEMEX for related notes, wikilink matches inline, end with ## Lookup (source URL, existing author note or stub, related backlinks)."
 end
