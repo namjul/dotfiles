@@ -35,7 +35,8 @@
     "credentials": [
       "openrouter",
       "kagi",
-      "xai"
+      "xai",
+      "nogon"
     ],
     "custom_credentials": {
       "openrouter": {
@@ -70,6 +71,16 @@
           { "method": "POST", "path": "/api/v1/responses" },
           { "method": "GET", "path": "/api/v1/models" }
         ]
+      },
+      "nogon": {
+        "upstream": "https://nogon.homelab.xyz",
+        "credential_key": "cmd://nogon",
+        "inject_header": "Authorization",
+        "credential_format": "Bearer {}",
+        "env_var": "NOGON_API_TOKEN",
+        "endpoint_rules": [
+          { "method": "POST", "path": "/mcp" }
+        ]
       }
     }
   },
@@ -86,6 +97,11 @@
     },
     "xai": {
       "command": ["sh", "-c", "exec fnox --age-key-file \"$HOME/.config/age/key.txt\" get \"$1\"", "_", "XAI_API_KEY"],
+      "timeout_secs": 5,
+      "cache_ttl_secs": 3600
+    },
+    "nogon": {
+      "command": ["sh", "-c", "exec fnox --age-key-file \"$HOME/.config/age/key.txt\" get \"$1\"", "_", "NOGON_API_TOKEN"],
       "timeout_secs": 5,
       "cache_ttl_secs": 3600
     }
