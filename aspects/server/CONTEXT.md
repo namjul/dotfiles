@@ -57,6 +57,8 @@ Set `SERVER` per host. Flash / first boot stays manual (`config/user-data.yaml`)
 | `backup:init` | SSH: verify Synology SFTP from SERVER and initialize the restic repository |
 | `backup:run` | Laptop: trigger `backup.service` on SERVER and print recent journal output |
 | `backup:snapshots` | Laptop: list restic snapshots stored on Synology |
+| `pocketid:keygen` | Laptop: generate Pocket ID encryption key into sops-encrypted `secrets/pocketid.yml` (once) |
+| `pocketid:push-secrets` | Laptop: decrypt `secrets/pocketid.yml` (sops) and install Pocket ID encryption key on SERVER |
 
 New host (Day 1): `mise run local:prepare`, `mise run converge`, `mise run tailscale:join`. Ongoing (Day 2): `mise run converge` for config/app deploys, `mise run os:upgrade` (+ `mise run reboot-if-required`) for OS updates.
 

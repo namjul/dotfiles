@@ -1,7 +1,0 @@
-endpoints:
-  - name: authelia
-    group: homelab
-    url: "https://auth.{{ vars.DNS_DOMAIN }}/api/health"
-    interval: 60s
-    conditions:
-      - "[STATUS] == 200"

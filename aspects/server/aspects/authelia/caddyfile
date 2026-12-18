@@ -1,5 +1,0 @@
-auth.{{ vars.DNS_DOMAIN }} {
-	bind {{ vars.DNS_SERVER_IP }}
-	tls internal
-	reverse_proxy 127.0.0.1:9091
-}
