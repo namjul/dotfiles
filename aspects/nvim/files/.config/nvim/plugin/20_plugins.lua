@@ -782,20 +782,6 @@ later(function()
 end)
 
 later(function()
-  add('yousefakbar/notmuch.nvim')
-  namjul.plugin.lazy('notmuch.nvim', {
-    afterload = function()
-      require('notmuch').setup({
-        notmuch_db_path = '/home/hobl/.mail',
-      })
-    end,
-    commands = {
-      'Notmuch',
-    },
-  })
-end)
-
-later(function()
   add({ source = 'stevearc/overseer.nvim' }, { bang = true })
   namjul.plugin.lazy('overseer.nvim', {
     afterload = function()

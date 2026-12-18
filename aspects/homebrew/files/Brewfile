@@ -40,7 +40,6 @@ brew "fastfetch" # https://github.com/fastfetch-cli/fastfetch
 brew "openssl"
 brew "neovim" # Vim-fork focused on extensibility and usability (https://github.com/neovim/neovim)
 brew "gopass" # https://github.com/gopasspw/gopass
-brew "notmuch" # https://notmuchmail.org
 brew "btop" # https://github.com/aristocratos/btop
 brew "mpv" # https://mpv.io/
 brew "gnuPG" # the gnu Privacy Guard https://www.gnupg.org/

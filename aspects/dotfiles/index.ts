@@ -125,7 +125,6 @@ variables(({ identity }) => ({
     ".config/mpv",
     ".config/vdirsyncer",
     ".config/espanso",
-    ".config/notmuch",
     ".config/todotxt",
     ".config/spaced-inbox/config.txt",
     // hardlinks

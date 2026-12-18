@@ -120,7 +120,6 @@ packages=(
   neovim # https://github.com/neovim/neovim
   tree-sitter-cli # nvim-treesitter main: parser compile (`tree-sitter build`)
   gopass # https://github.com/gopasspw/gopass
-  notmuch # https://notmuchmail.org
   btop # https://github.com/aristocratos/btop
   mpv # https://mpv.io/
   vlc # https://www.videolan.org/vlc/
