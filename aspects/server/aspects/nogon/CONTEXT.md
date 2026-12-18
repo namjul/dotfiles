@@ -13,6 +13,6 @@ mise run converge
 
 The image version is pinned in `mise.toml`. Bump `NOGON_VERSION`, then run `mise run converge`.
 
-The `nogon` container receives the `homelab` group through `HOMELAB_GID` so the non-root image user can read and write the host data directory. Access is tailnet-only through Caddy; optional `app.access_token` can be set later in the web Settings UI or in `$XDG_DATA_HOME/nogon/config.yml`.
+The `nogon` container receives the `homelab` group through `HOMELAB_GID` so the non-root image user can read and write the host data directory. Container DNS uses **`DNS_SERVER_IP`** and Caddy's internal root CA is exported to `$XDG_CONFIG_HOME/nogon/caddy-root.crt` (`homelab` group, `0640`) and mounted at `/etc/ssl/caddy/root.crt` with `SSL_CERT_DIR=/etc/ssl/certs:/etc/ssl/caddy` so Nogon trusts `https://auth.homelab.xyz` for Pocket ID OIDC (`NOGON__SERVER__OAUTH__OIDC__*` in `compose.yaml`, callback `https://nogon.homelab.xyz/api/oauth/callback?provider=oidc`). Populate host-local `/root/.config/nogon/secrets.env` (`0600`) with `NOGON__SERVER__OAUTH__OIDC__CLIENT_ID` and `NOGON__SERVER__OAUTH__OIDC__CLIENT_SECRET` before converging; no credentials are committed to this repository.
 
 The internal Caddy CA must be trusted on the client, as described in `../caddy/CONTEXT.md`.

@@ -5,12 +5,25 @@ services:
     working_dir: /nogon/data
     ports:
       - "127.0.0.1:4433:4433"
+    dns:
+      - "${DNS_SERVER_IP:?}"
     group_add:
       - "${HOMELAB_GID:?}"
     volumes:
       - ${XDG_DATA_HOME}/nogon:/nogon/data
+      - ${XDG_CONFIG_HOME}/nogon/caddy-root.crt:/etc/ssl/caddy/root.crt:ro
+    env_file:
+      - path: ${XDG_CONFIG_HOME}/nogon/secrets.env
+        required: false
     environment:
       NOGON_DATA_DIR: /nogon/data
       NOGON__SERVER__ADDRESS: 0.0.0.0:4433
       NOGON__SERVER__BASE_URL: https://nogon.homelab.xyz
+      NOGON__APP__USER_HANDLING: "true"
+      NOGON__SERVER__OAUTH__OIDC__CONFIGURATION_URL: https://auth.homelab.xyz/.well-known/openid-configuration
+      NOGON__SERVER__OAUTH__OIDC__SCOPES: openid,profile,email,groups
+      NOGON__SERVER__OAUTH__OIDC__GROUPS_CLAIM: groups
+      NOGON__SERVER__OAUTH__OIDC__ADMIN_GROUPS: admins
+      SSL_CERT_DIR: /etc/ssl/certs:/etc/ssl/caddy
+      CADDY_ROOT_CA_SHA256: "${CADDY_ROOT_CA_SHA256}"
     restart: unless-stopped
