@@ -12,6 +12,11 @@
       "SANDBOX_PROFILE": "agy"
     }
   },
+  "network": {
+    "listen_port": [
+      0
+    ]
+  },
   "filesystem": {
     "allow": [
       "$HOME/.gemini",

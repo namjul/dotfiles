@@ -1,22 +1,21 @@
 {
-  "extends": "pi",
+  "extends": [
+    "pi",
+    "agy"
+  ],
   "meta": {
-    "name": "pi-homelab",
-    "description": "Pi sandbox keyed only to the homelab: SSH reaches its host, HTTP(S) only homelab domains"
+    "name": "homelab",
+    "description": "Sandbox with SSH access to the homelab"
   },
   "environment": {
     "set_vars": {
-      "SANDBOX_PROFILE": "pi-homelab"
+      "SANDBOX_PROFILE": "homelab"
     },
     "deny_vars": [
       "SSH_AUTH_SOCK"
     ]
   },
   "network": {
-    "allow_domain": [
-      "homelab",
-      "*.homelab.xyz"
-    ],
     "connect_port": [
       22
     ]

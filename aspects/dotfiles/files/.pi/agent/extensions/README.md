@@ -34,7 +34,7 @@ On Wayland, `wl-paste` is read before the native X11 helper: `DISPLAY` is set un
 
 ### `sandbox.ts`
 
-Shows `Sandbox ✔` in the TUI footer when `IN_SANDBOX` is non-empty, followed by the profile name from `SANDBOX_PROFILE` when the sandbox sets it (for example `Sandbox ✔ pi-homelab`). This is a launcher hint, not verification of sandbox enforcement.
+Shows `Sandbox ✔` in the TUI footer when `IN_SANDBOX` is non-empty, followed by the profile name from `SANDBOX_PROFILE` when the sandbox sets it (for example `Sandbox ✔ homelab`). This is a launcher hint, not verification of sandbox enforcement.
 
 ### `web-search.ts`
 

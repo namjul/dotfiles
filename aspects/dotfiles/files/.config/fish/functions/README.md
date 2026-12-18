@@ -22,7 +22,7 @@ This page is a 1:1 index of the functions you own here. Extra functions defined 
 | File | Function(s) | What it does |
 |---|---|---|
 | `_fzf_git_helpers.fish` | `is_in_git_repo`, `fzf-down` | Shared helpers for `gf`/`gb`/`gt`/`gc`/`gr` |
-| `agy.fish` | `agy` | Run `agy` inside `sandbox --profile agy` |
+| `agy.fish` | `agy` | Run `agy` inside `sandbox --profile agy` (`--profile <name>` overrides the sandbox profile) |
 | `cd.fish` | `cd` | Alias to `zd` (zoxide when the arg is not a real path) |
 | `compress.fish` | `compress` | `tar -czf <dir>.tar.gz <dir>` |
 | `decompress.fish` | `decompress` | `tar -xzf` |
@@ -57,8 +57,7 @@ This page is a 1:1 index of the functions you own here. Extra functions defined 
 | `mkd.fish` | `mkd` | `mkdir -p` and `cd` |
 | `n.fish` | `n` | `nvim .` if no args, else `nvim $argv` |
 | `open.fish` | `open` | `xdg-open $argv` in the background |
-| `pi.fish` | `pi` | Run `pi` inside `sandbox --profile pi` |
-| `pi-homelab.fish` | `pi-homelab` | Run `pi` inside `sandbox --profile pi-homelab` (homelab SSH key only) |
+| `pi.fish` | `pi` | Run `pi` inside `sandbox --profile pi` (`--profile <name>` overrides the sandbox profile) |
 | `reading.fish` | `reading` | Fetch a URL into a memex reading note via `pi` |
 | `reload.fish` | `reload` | `source ~/.config/fish/config.fish` |
 | `repos.fish` | `repos` | `git status` for every repo in the current folder |
