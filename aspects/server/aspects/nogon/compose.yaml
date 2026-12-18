@@ -12,6 +12,7 @@ services:
     volumes:
       - ${XDG_DATA_HOME}/nogon:/nogon/data
       - ${XDG_CONFIG_HOME}/nogon/caddy-root.crt:/etc/ssl/caddy/root.crt:ro
+      - ${XDG_DATA_HOME}/silverbullet/memex:/watch/memex:ro
     env_file:
       - path: ${XDG_CONFIG_HOME}/nogon/secrets.env
         required: false
