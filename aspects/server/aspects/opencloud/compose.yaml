@@ -36,9 +36,10 @@ services:
       PROXY_CSP_CONFIG_FILE_LOCATION: "/etc/opencloud/csp.yaml"
       WEB_OIDC_CLIENT_ID: "opencloud-web"
       WEB_OIDC_SCOPE: "openid profile email groups offline_access"
-      # The Android app discovers scopes here and defaults to `openid profile email
-      # offline_access`; without `groups` the server cannot map Pocket ID roles.
+      # Native apps discover scopes via WebFinger and default to `openid profile
+      # email offline_access`; without `groups` OpenCloud cannot map Pocket ID roles.
       WEBFINGER_ANDROID_OIDC_CLIENT_SCOPES: "openid profile email groups offline_access"
+      WEBFINGER_DESKTOP_OIDC_CLIENT_SCOPES: "openid profile email groups offline_access"
       IDM_CREATE_DEMO_USERS: "false"
       SSL_CERT_DIR: /etc/ssl/certs:/etc/ssl/caddy
       CADDY_ROOT_CA_SHA256: "${CADDY_ROOT_CA_SHA256}"

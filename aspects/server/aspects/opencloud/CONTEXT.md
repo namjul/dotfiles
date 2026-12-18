@@ -21,6 +21,6 @@ OpenCloud disables its built-in IDP (`OC_EXCLUDE_RUN_SERVICES=idp`) and authenti
 
 Roles are mapped from Pocket ID's `groups` claim in `proxy.yaml`: `admins` -> `admin`, `users` -> `user`. If OpenCloud was initialized before enabling OIDC and does not switch to Pocket ID after converging, inspect or remove `$XDG_DATA_HOME/opencloud/config/opencloud.yaml` and restart the container.
 
-Each OpenCloud client has a fixed client ID, so the Android app (`OpenCloudAndroid`, redirect `oc://android.opencloud.eu`) is registered as its own public client in its aspect, not `opencloud-web`; the desktop (`OpenCloudDesktop`) and iOS (`OpenCloudIOS`) IDs are not registered until those apps are used. Android discovers its scopes through WebFinger, and `compose.yaml` widens the default to include `groups` so role assignment matches the web app.
+Each OpenCloud client has a fixed client ID, so the Android (`OpenCloudAndroid`, redirect `oc://android.opencloud.eu`) and Desktop (`OpenCloudDesktop`, redirects `http://127.0.0.1` and `http://localhost`) apps are registered as their own public clients in Pocket ID, not `opencloud-web`; the iOS (`OpenCloudIOS`) ID is not registered until that app is used. Native apps discover their scopes through WebFinger, and `compose.yaml` widens both defaults to include `groups` so role assignment matches the web app.
 
 The internal Caddy CA must be trusted on the client, as described in `../caddy/CONTEXT.md`.
