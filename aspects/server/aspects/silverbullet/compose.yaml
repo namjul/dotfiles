@@ -6,11 +6,16 @@ services:
     shm_size: 256m
     ports:
       - "127.0.0.1:3000:3000"
+    dns:
+      - "${DNS_SERVER_IP:?}"
     group_add:
       - "${HOMELAB_GID:?}"
     volumes:
       - ${XDG_DATA_HOME}/silverbullet:/data
+      - ${XDG_CONFIG_HOME}/silverbullet/caddy-root.crt:/etc/ssl/caddy/root.crt:ro
     environment:
       PUID: "1000"
       PGID: "${HOMELAB_GID:?}"
+      SSL_CERT_DIR: /etc/ssl/certs:/etc/ssl/caddy
+      CADDY_ROOT_CA_SHA256: "${CADDY_ROOT_CA_SHA256}"
     restart: unless-stopped

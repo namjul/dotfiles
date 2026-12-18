@@ -11,7 +11,7 @@ mise run converge
 
 The image version is pinned in `mise.toml`. Bump `ACTUAL_VERSION`, then run `mise run converge`.
 
-The `actualbudget` container receives the `homelab` group through `HOMELAB_GID` so the container can read and write the host data directory. Actual creates its account in the web UI; no password is configured in this repository.
+The `actualbudget` container receives the `homelab` group through `HOMELAB_GID` so the container can read and write the host data directory. Container DNS uses **`DNS_SERVER_IP`** and Caddy's internal root CA is exported to `$XDG_CONFIG_HOME/actualbudget/caddy-root.crt` and mounted at `/etc/ssl/caddy/root.crt` (`NODE_EXTRA_CA_CERTS`) so Actual trusts `https://auth.homelab.xyz` for Pocket ID OIDC. Configure OIDC in Actual's web UI under **Settings -> OpenID** (provider `https://auth.homelab.xyz`, callback `https://budget.homelab.xyz/openid/callback`); no credentials are committed to this repository.
 
 ## Migration
 

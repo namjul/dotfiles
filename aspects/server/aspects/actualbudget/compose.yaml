@@ -4,8 +4,14 @@ services:
     image: docker.io/actualbudget/actual-server:${ACTUAL_VERSION:?}
     ports:
       - "127.0.0.1:5006:5006"
+    dns:
+      - "${DNS_SERVER_IP:?}"
     group_add:
       - "${HOMELAB_GID:?}"
+    environment:
+      NODE_EXTRA_CA_CERTS: /etc/ssl/caddy/root.crt
+      CADDY_ROOT_CA_SHA256: "${CADDY_ROOT_CA_SHA256}"
     volumes:
       - ${XDG_DATA_HOME}/actualbudget:/data
+      - ${XDG_CONFIG_HOME}/actualbudget/caddy-root.crt:/etc/ssl/caddy/root.crt:ro
     restart: unless-stopped
