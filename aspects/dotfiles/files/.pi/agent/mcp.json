@@ -29,6 +29,15 @@
       "exposure": "codemode",
       "enabled": true
     },
+    "nogon": {
+      "url": "https://nogon.homelab.xyz/mcp",
+      "headers": {
+        "Authorization": "Bearer ${NOGON_API_TOKEN}"
+      },
+      "description": "Personal Nogon search index: search indexed web pages, read cached previews, inspect facets, and query browsing history.",
+      "exposure": "codemode",
+      "enabled": true
+    },
     "sentry": {
       "command": "npx",
       "args": ["-y", "sentry", "mcp"],
