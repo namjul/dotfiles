@@ -1,6 +1,7 @@
 # Loaded via aspects/server/.mise/conf.d/pocketid -> this folder (config_root).
 
 [vars]
+# renovate: datasource=docker depName=ghcr.io/pocket-id/pocket-id
 POCKETID_VERSION = "v3.1.0"
 
 [bootstrap.files."/etc/caddy/conf.d/pocketid.caddy"]

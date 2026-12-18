@@ -1,6 +1,7 @@
 # Loaded via aspects/server/.mise/conf.d/opencloud -> this folder (config_root).
 
 [vars]
+# renovate: datasource=docker depName=docker.io/opencloudeu/opencloud
 OPENCLOUD_VERSION = "9.1.2"
 
 [bootstrap.files."/etc/caddy/conf.d/opencloud.caddy"]

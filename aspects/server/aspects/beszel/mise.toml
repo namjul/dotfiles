@@ -1,6 +1,7 @@
 # Loaded via aspects/server/.mise/conf.d/beszel → this folder (config_root).
 
 [vars]
+# renovate: datasource=docker depName=docker.io/henrygd/beszel
 BESZEL_VERSION = "0.21.2"
 
 [bootstrap.files."/etc/caddy/conf.d/beszel.caddy"]

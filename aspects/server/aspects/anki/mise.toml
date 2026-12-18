@@ -3,6 +3,7 @@
 [vars]
 # Templated into {{ vars.XDG_CONFIG_HOME }}/anki/compose.env on bootstrap
 SYNC_USER1 = "user:pass"
+# renovate: datasource=github-tags depName=ankitects/anki versioning=loose
 ANKI_VERSION = "24.06.3"
 
 [bootstrap.files."/etc/caddy/conf.d/anki.caddy"]

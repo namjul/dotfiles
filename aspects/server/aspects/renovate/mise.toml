@@ -1,0 +1,74 @@
+# Loaded via aspects/server/.mise/conf.d/renovate -> this folder (config_root).
+
+[vars]
+# renovate: datasource=docker depName=ghcr.io/renovatebot/renovate
+RENOVATE_VERSION = "45.28.5"
+
+[bootstrap.files."/etc/caddy/conf.d/renovate.caddy"]
+source = "caddyfile"
+template = true
+
+[bootstrap.directories."/root/.config/renovate"]
+mode = "0700"
+
+[bootstrap.directories."/root/.cache/renovate"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.directories."/root/.local/share/renovate"]
+mode = "0755"
+
+[bootstrap.directories."/root/.local/share/renovate/source"]
+group = "homelab"
+mode = "2750"
+
+[bootstrap.directories."/root/.local/share/renovate/www"]
+mode = "0755"
+
+[bootstrap.files."/root/.config/renovate/config.js"]
+source = "config.js"
+group = "homelab"
+mode = "0640"
+
+[bootstrap.files."/root/.config/renovate/env"]
+template = true
+mode = "0600"
+content = """
+RENOVATE_VERSION={{ vars.RENOVATE_VERSION }}
+RENOVATE_SOURCE_DIR={{ vars.XDG_DATA_HOME }}/renovate/source
+RENOVATE_CACHE_DIR={{ vars.XDG_CACHE_HOME }}/renovate
+RENOVATE_WWW_DIR={{ vars.XDG_DATA_HOME }}/renovate/www
+HOMELAB_GID={{ exec(command='getent group homelab | cut -d: -f3') }}
+RENOVATE_TOKEN_ENV_FILE=/root/.config/renovate/token.env
+GATUS_URL=http://127.0.0.1:8085
+GATUS_TOKEN_FILE=/root/.config/renovate/gatus-token
+"""
+
+[bootstrap.files."/root/.config/renovate/render.py"]
+source = "render.py"
+mode = "0700"
+
+[bootstrap.files."/root/.config/renovate/run.sh"]
+source = "run.sh"
+mode = "0700"
+
+[bootstrap.files."/etc/systemd/system/renovate.service"]
+source = "renovate.service"
+mode = "0644"
+notify = ["renovate.timer"]
+
+[bootstrap.files."/etc/systemd/system/renovate.timer"]
+source = "renovate.timer"
+mode = "0644"
+notify = ["renovate.timer"]
+
+[bootstrap.files."/root/.config/health/config/renovate.yaml"]
+source = "health.yaml"
+template = true
+group = "homelab"
+mode = "0640"
+
+[bootstrap.services."renovate.timer"]
+state = "running"
+enabled = true
+on_change = "restart"

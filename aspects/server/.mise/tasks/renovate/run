@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description="Trigger renovate.service on SERVER and print recent journal output"
+set -euo pipefail
+
+ssh root@$SERVER 'set -euo pipefail
+if systemctl start renovate.service; then
+  journalctl -u renovate.service -n 80 --no-pager
+else
+  journalctl -u renovate.service -n 120 --no-pager >&2
+  exit 1
+fi'

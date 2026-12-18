@@ -1,7 +1,9 @@
 # Loaded via aspects/server/.mise/conf.d/smarthome → this folder (config_root).
 
 [vars]
+# renovate: datasource=docker depName=ghcr.io/koenkk/zigbee2mqtt
 ZIGBEE2MQTT_VERSION = "2.14.4"
+# renovate: datasource=docker depName=docker.io/library/eclipse-mosquitto
 MOSQUITTO_VERSION = "2.1.4-alpine"
 ZIGBEE_DEVICE = "auto"
 ZIGBEE_ADAPTER = "zstack"

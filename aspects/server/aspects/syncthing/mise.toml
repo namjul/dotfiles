@@ -2,6 +2,7 @@
 
 [vars]
 GUI_AUTH = "user:pass"
+# renovate: datasource=docker depName=docker.io/syncthing/syncthing
 SYNCTHING_VERSION = "2.1.6"
 
 [bootstrap.files."/etc/caddy/conf.d/syncthing.caddy"]

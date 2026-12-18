@@ -1,6 +1,7 @@
 # Loaded via aspects/server/.mise/conf.d/health → this folder (config_root).
 
 [vars]
+# renovate: datasource=docker depName=ghcr.io/twin/gatus
 GATUS_VERSION = "v5.38.0"
 DNS_DOMAIN = "homelab.xyz"
 DNS_SERVER_IP = "100.121.171.33"

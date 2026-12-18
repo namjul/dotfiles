@@ -1,6 +1,7 @@
 # Loaded via aspects/server/.mise/conf.d/actualbudget → this folder (config_root).
 
 [vars]
+# renovate: datasource=docker depName=docker.io/actualbudget/actual-server
 ACTUAL_VERSION = "26.10.0-alpine"
 
 [bootstrap.files."/etc/caddy/conf.d/actualbudget.caddy"]

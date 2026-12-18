@@ -15,6 +15,7 @@
 		{{ vars.DNS_SERVER_IP }} smarthome.{{ vars.DNS_DOMAIN }}
 		{{ vars.DNS_SERVER_IP }} opencloud.{{ vars.DNS_DOMAIN }}
 		{{ vars.DNS_SERVER_IP }} auth.{{ vars.DNS_DOMAIN }}
+		{{ vars.DNS_SERVER_IP }} renovate.{{ vars.DNS_DOMAIN }}
 		fallthrough
 	}
 

@@ -1,6 +1,7 @@
 # Loaded via aspects/server/.mise/conf.d/nogon → this folder (config_root).
 
 [vars]
+# renovate: datasource=docker depName=ghcr.io/asciimoo/nogon
 NOGON_VERSION = "v0.22.0"
 
 [bootstrap.files."/etc/caddy/conf.d/nogon.caddy"]

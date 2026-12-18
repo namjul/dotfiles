@@ -227,6 +227,22 @@ if [[ "$(timedatectl show -p Timezone --value)" != "Europe/Vienna" ]]; then
   timedatectl set-timezone Europe/Vienna
   echo "timezone -> Europe/Vienna"
 fi
+
+# Persist server manifests for daily local Renovate scans (staging dir is ephemeral).
+install -d -g homelab -m 2750 /root/.local/share/renovate/source
+rsync -a --delete --delete-excluded --chmod=Dg+rx,Fg+r \
+  --exclude='archive/' \
+  --exclude='secrets/' \
+  --exclude='.mise/' \
+  --include='*/' \
+  --include='mise.toml' \
+  --include='mise.*.toml' \
+  --include='compose.yaml' \
+  --include='Dockerfile' \
+  --exclude='*' \
+  --prune-empty-dirs \
+  "${MISE_CONFIG_ROOT:-$PWD}/" /root/.local/share/renovate/source/
+chgrp -R homelab /root/.local/share/renovate/source
 """
 
 [tasks."os:upgrade"]

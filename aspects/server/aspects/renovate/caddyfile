@@ -1,0 +1,6 @@
+renovate.{{ vars.DNS_DOMAIN }} {
+	bind {{ vars.DNS_SERVER_IP }}
+	tls internal
+	root * {{ vars.XDG_DATA_HOME }}/renovate/www
+	file_server
+}
