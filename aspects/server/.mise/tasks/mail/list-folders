@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+#MISE description="List Gmail IMAP folders from SERVER to verify the All Mail mailbox name"
+set -euo pipefail
+
+ssh root@$SERVER 'bash -s' <<'REMOTE'
+set -euo pipefail
+set -a
+[ -f /etc/environment ] && . /etc/environment
+. /root/.config/mail/env
+set +a
+
+if [ ! -s "${MAIL_PASSWORD_FILE}" ]; then
+  echo "Missing ${MAIL_PASSWORD_FILE}. Run: mise run mail:push-secrets" >&2
+  exit 1
+fi
+
+python3 - <<'PY'
+import imaplib
+import os
+
+user = os.environ["MAIL_GMAIL_USER"]
+mailbox = os.environ["MAIL_GMAIL_MAILBOX"]
+with open(os.environ["MAIL_PASSWORD_FILE"], "r", encoding="utf-8") as fh:
+    password = fh.read().strip()
+
+with imaplib.IMAP4_SSL("imap.gmail.com", 993) as client:
+    client.login(user, password)
+    status, mailboxes = client.list()
+    if status != "OK":
+        raise SystemExit(f"IMAP LIST failed: {status}")
+    for entry in mailboxes or []:
+        print(entry.decode("utf-8", errors="replace"))
+    s_status, s_data = client.select(f'"{mailbox}"', readonly=True)
+    print(f"\nSELECT {mailbox}: {s_status} {s_data}")
+    if s_status == "OK":
+        f_status, f_data = client.fetch("1:5", "(UID RFC822.SIZE)")
+        print(f"FETCH 1:5: {f_status} ({len(f_data or [])} entries)")
+PY
+REMOTE

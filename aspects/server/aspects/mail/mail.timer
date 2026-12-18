@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly homelab append-only Gmail sync
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=2m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

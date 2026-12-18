@@ -1,0 +1,77 @@
+# Loaded via aspects/server/.mise/conf.d/mail -> this folder (config_root).
+
+[vars]
+MAIL_GMAIL_USER = "samuel.hobl@gmail.com"
+MAIL_GMAIL_MAILBOX = "[Gmail]/Alle Nachrichten"
+MAIL_MAX_MESSAGES_PER_SESSION = "1000"
+MAIL_MAX_BYTES_PER_SESSION = "80000000"
+
+[bootstrap.directories."/root/.config/mail"]
+mode = "0700"
+
+[bootstrap.directories."/root/.local/share/mail"]
+group = "homelab"
+mode = "2750"
+
+[bootstrap.directories."/root/.local/share/mail/maildir"]
+group = "homelab"
+mode = "2750"
+
+[bootstrap.directories."/root/.local/share/mail/maildir/cur"]
+group = "homelab"
+mode = "2750"
+
+[bootstrap.directories."/root/.local/share/mail/maildir/new"]
+group = "homelab"
+mode = "2750"
+
+[bootstrap.directories."/root/.local/share/mail/maildir/tmp"]
+group = "homelab"
+mode = "2750"
+
+[bootstrap.directories."/root/.local/share/mail/state"]
+mode = "0700"
+
+[bootstrap.files."/root/.config/mail/env"]
+template = true
+mode = "0600"
+content = """
+MAIL_GMAIL_USER="{{ vars.MAIL_GMAIL_USER }}"
+MAIL_GMAIL_MAILBOX="{{ vars.MAIL_GMAIL_MAILBOX }}"
+MAIL_MAX_MESSAGES_PER_SESSION="{{ vars.MAIL_MAX_MESSAGES_PER_SESSION }}"
+MAIL_MAX_BYTES_PER_SESSION="{{ vars.MAIL_MAX_BYTES_PER_SESSION }}"
+MAIL_DIR="{{ vars.XDG_DATA_HOME }}/mail/maildir"
+MAIL_STATE_DIR="{{ vars.XDG_DATA_HOME }}/mail/state"
+MAIL_PASSWORD_FILE="/root/.config/mail/password"
+GATUS_URL="http://127.0.0.1:8085"
+GATUS_TOKEN_FILE="/root/.config/mail/gatus-token"
+"""
+
+[bootstrap.files."/root/.config/mail/sync.py"]
+source = "sync.py"
+mode = "0700"
+
+[bootstrap.files."/root/.config/mail/run.sh"]
+source = "run.sh"
+mode = "0700"
+
+[bootstrap.files."/etc/systemd/system/mail.service"]
+source = "mail.service"
+mode = "0644"
+notify = ["mail.timer"]
+
+[bootstrap.files."/etc/systemd/system/mail.timer"]
+source = "mail.timer"
+mode = "0644"
+notify = ["mail.timer"]
+
+[bootstrap.files."/root/.config/health/config/mail.yaml"]
+source = "health.yaml"
+template = true
+group = "homelab"
+mode = "0640"
+
+[bootstrap.services."mail.timer"]
+state = "running"
+enabled = true
+on_change = "restart"

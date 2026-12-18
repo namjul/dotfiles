@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+#MISE description="Show homelab Maildir message count, disk usage, UID state, and recent mail.service logs"
+set -euo pipefail
+
+ssh root@$SERVER 'bash -s' <<'REMOTE'
+set -euo pipefail
+set -a
+[ -f /etc/environment ] && . /etc/environment
+. /root/.config/mail/env
+set +a
+
+count="$(find "${MAIL_DIR}/cur" "${MAIL_DIR}/new" -type f 2>/dev/null | wc -l | tr -d " ")"
+size="$(du -sh "${MAIL_DIR}" 2>/dev/null | awk "{print \$1}")"
+echo "Maildir:  ${MAIL_DIR}"
+echo "Messages: ${count}"
+echo "Disk:     ${size}"
+if [ -f "${MAIL_STATE_DIR}/gmail.json" ]; then
+  echo
+  cat "${MAIL_STATE_DIR}/gmail.json"
+fi
+echo
+systemctl list-timers --all mail.timer --no-pager || true
+echo
+journalctl -u mail.service -n 20 --no-pager || true
+REMOTE
