@@ -1,0 +1,54 @@
+# Loaded via aspects/server/.mise/conf.d/index -> this folder (config_root).
+
+[vars]
+# renovate: datasource=docker depName=docker.io/glanceapp/glance
+GLANCE_VERSION = "v0.8.8"
+WEATHER_LOCATION = "Vienna, Austria"
+
+[bootstrap.directories."/root/.config/index"]
+mode = "0755"
+
+[bootstrap.directories."/root/.config/index/compose"]
+mode = "0755"
+
+[bootstrap.directories."/root/.config/index/config"]
+mode = "0755"
+
+[bootstrap.files."/etc/caddy/conf.d/index.caddy"]
+source = "caddyfile"
+template = true
+
+[bootstrap.files."/root/.config/health/config/index.yaml"]
+source = "health.yaml"
+template = true
+group = "homelab"
+mode = "0640"
+
+[bootstrap.files."/root/.config/index/compose/compose.yaml"]
+source = "compose.yaml"
+
+[bootstrap.files."/root/.config/index/compose.env"]
+template = true
+group = "homelab"
+mode = "0640"
+content = """
+XDG_CONFIG_HOME={{ vars.XDG_CONFIG_HOME }}
+XDG_DATA_HOME={{ vars.XDG_DATA_HOME }}
+HOMELAB_GID={{ exec(command='getent group homelab | cut -d: -f3') }}
+DNS_SERVER_IP={{ vars.DNS_SERVER_IP }}
+GLANCE_VERSION={{ vars.GLANCE_VERSION }}
+"""
+
+[bootstrap.files."/root/.config/index/config/glance.yml"]
+template = true
+mode = "0644"
+content = "{{ exec(command='python3 ' ~ config_root ~ '/render.py --domain ' ~ vars.DNS_DOMAIN ~ ' --location \"' ~ vars.WEATHER_LOCATION ~ '\"') }}\n"
+
+[bootstrap.compose.index]
+project_dir = "/root/.config/index/compose"
+files = ["compose.yaml"]
+env_files = ["/root/.config/index/compose.env"]
+project_name = "index"
+state = "running"
+remove_orphans = true
+depends_on = ["service:docker", "service:caddy"]

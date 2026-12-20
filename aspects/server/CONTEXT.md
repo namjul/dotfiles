@@ -45,6 +45,7 @@ Deploy is bootstrap-only from the laptop via `mise run converge` (`mise bootstra
 | `mail` | Hourly append-only Gmail Maildir backup | `aspects/mail/CONTEXT.md` |
 | `renovate` | Daily local Renovate dependency dashboard | `aspects/renovate/CONTEXT.md` |
 | `ollama` | Local CPU-capped Ollama inference service | `aspects/ollama/CONTEXT.md` |
+| `index` | Aspect index (Glance) at `https://homelab.xyz` | `aspects/index/CONTEXT.md` |
 | `website` | Static sites / SSG builds (archived) | `archive/website/CONTEXT.md` |
 
 Design history: `docs/plans/archive/2026-09-23-server-homelab-bootstrap-layout.md`. Offline recovery: `docs/homelab-recovery.md`.

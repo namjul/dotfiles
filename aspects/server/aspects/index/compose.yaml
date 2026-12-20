@@ -1,0 +1,16 @@
+services:
+  index:
+    container_name: index
+    image: docker.io/glanceapp/glance:${GLANCE_VERSION:?}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8094:8080"
+    dns:
+      - "${DNS_SERVER_IP:?}"
+    group_add:
+      - "${HOMELAB_GID:?}"
+    environment:
+      SSL_CERT_DIR: /etc/ssl/certs:/etc/ssl/caddy
+    volumes:
+      - ${XDG_CONFIG_HOME}/index/config:/app/config:ro
+      - ${XDG_DATA_HOME}/caddy/pki/authorities/local/root.crt:/etc/ssl/caddy/root.crt:ro

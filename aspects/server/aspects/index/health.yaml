@@ -1,0 +1,7 @@
+endpoints:
+  - name: index
+    group: homelab
+    url: "https://{{ vars.DNS_DOMAIN }}/"
+    interval: 60s
+    conditions:
+      - "[STATUS] == 200"

@@ -7,6 +7,7 @@ The records use the homelab Pi's Tailscale IPv4 address configured in
 `mise.toml`:
 
 ```text
+homelab.xyz         → 100.121.171.33
 anki.homelab.xyz    → 100.121.171.33
 budget.homelab.xyz  → 100.121.171.33
 sync.homelab.xyz    → 100.121.171.33
