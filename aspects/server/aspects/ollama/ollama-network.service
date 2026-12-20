@@ -1,0 +1,12 @@
+[Unit]
+Description=Ensure shared ollama Docker network exists
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'docker network inspect ollama >/dev/null 2>&1 || docker network create ollama'
+
+[Install]
+WantedBy=multi-user.target

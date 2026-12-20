@@ -1,0 +1,44 @@
+app:
+  directory: /nogon/data
+  user_handling: true
+
+server:
+  address: 0.0.0.0:4433
+  base_url: https://nogon.{{ vars.DNS_DOMAIN }}
+  oauth:
+    oidc:
+      configuration_url: https://auth.{{ vars.DNS_DOMAIN }}/.well-known/openid-configuration
+      scopes:
+        - openid
+        - profile
+        - email
+        - groups
+      groups_claim: groups
+      admin_groups:
+        - admins
+
+indexer:
+  directories:
+    - path: /watch/memex
+      label: memex
+      user: nam
+      filetypes:
+        - md
+        - txt
+        - pdf
+      delete_on_remove: true
+      include_hidden: false
+
+extractors:
+  # Upstream arm64 image bundles an x86_64 yt-dlp binary (exec format error).
+  ytdlp:
+    enable: false
+
+semantic_search:
+  enable: true
+  embedding_endpoint: http://ollama:11434/v1/embeddings
+  embedding_model: nomic-embed-text
+  dimensions: 768
+  query_prefix: "search_query: "
+  document_prefix: "search_document: "
+  query_embedding_timeout: 10

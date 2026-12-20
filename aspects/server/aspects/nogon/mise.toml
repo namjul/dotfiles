@@ -33,6 +33,12 @@ content = """
 {{ exec(command='cat /root/.local/share/caddy/pki/authorities/local/root.crt 2>/dev/null || true') }}
 """
 
+[bootstrap.files."/root/.config/nogon/config.yml"]
+source = "config.yml"
+template = true
+group = "homelab"
+mode = "0640"
+
 [bootstrap.files."/root/.config/nogon/compose.env"]
 template = true
 group = "homelab"
@@ -44,6 +50,7 @@ HOMELAB_GID={{ exec(command='getent group homelab | cut -d: -f3') }}
 DNS_SERVER_IP={{ vars.DNS_SERVER_IP }}
 NOGON_VERSION={{ vars.NOGON_VERSION }}
 CADDY_ROOT_CA_SHA256={{ exec(command='sha256sum /root/.local/share/caddy/pki/authorities/local/root.crt 2>/dev/null | cut -d" " -f1') }}
+NOGON_CONFIG_SHA256={{ exec(command='{ printf "%s" "' ~ vars.DNS_DOMAIN ~ '"; cat "' ~ config_root ~ '/config.yml"; } | sha256sum | cut -d" " -f1') }}
 """
 
 [bootstrap.compose.nogon]
@@ -53,4 +60,4 @@ env_files = ["/root/.config/nogon/compose.env"]
 project_name = "nogon"
 state = "running"
 remove_orphans = true
-depends_on = ["service:docker", "service:caddy"]
+depends_on = ["service:docker", "service:caddy", "service:ollama-network"]

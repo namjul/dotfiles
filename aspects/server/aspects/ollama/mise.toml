@@ -1,0 +1,42 @@
+# Loaded via aspects/server/.mise/conf.d/ollama -> this folder (config_root).
+
+[vars]
+# renovate: datasource=docker depName=ollama/ollama
+OLLAMA_VERSION = "0.40.24"
+
+[bootstrap.directories."/root/.config/ollama"]
+mode = "0700"
+
+[bootstrap.directories."/root/.config/ollama/compose"]
+mode = "0755"
+
+[bootstrap.directories."/root/.cache/ollama"]
+mode = "0750"
+
+[bootstrap.files."/root/.config/ollama/compose/compose.yaml"]
+source = "compose.yaml"
+
+[bootstrap.files."/root/.config/ollama/compose.env"]
+template = true
+mode = "0640"
+content = """
+XDG_CACHE_HOME={{ vars.XDG_CACHE_HOME }}
+OLLAMA_VERSION={{ vars.OLLAMA_VERSION }}
+"""
+
+[bootstrap.files."/etc/systemd/system/ollama-network.service"]
+source = "ollama-network.service"
+mode = "0644"
+
+[bootstrap.services."ollama-network"]
+state = "running"
+enabled = true
+
+[bootstrap.compose.ollama]
+project_dir = "/root/.config/ollama/compose"
+files = ["compose.yaml"]
+env_files = ["/root/.config/ollama/compose.env"]
+project_name = "ollama"
+state = "running"
+remove_orphans = true
+depends_on = ["service:docker", "service:ollama-network"]

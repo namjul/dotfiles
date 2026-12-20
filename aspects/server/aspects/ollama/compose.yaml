@@ -1,0 +1,28 @@
+services:
+  ollama:
+    container_name: ollama
+    image: ollama/ollama:${OLLAMA_VERSION:?}
+    ports:
+      - "127.0.0.1:11434:11434"
+    # Bound CPU and loaded models/parallelism to leave headroom on the 4-core Pi.
+    cpus: 2.5
+    cpu_shares: 512
+    environment:
+      OLLAMA_MAX_LOADED_MODELS: "2"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_KEEP_ALIVE: "15m"
+    volumes:
+      - ${XDG_CACHE_HOME}/ollama:/root/.ollama
+    networks:
+      - ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+
+networks:
+  ollama:
+    external: true
