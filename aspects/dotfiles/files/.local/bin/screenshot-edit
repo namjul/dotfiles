@@ -62,7 +62,7 @@ fi
 action=$(notify-send \
   "Screenshot saved" \
   "$(basename "$file") - click to edit" \
-  -t 0 \
+  -t 30000 \
   -i "$file" \
   -A "default=Edit" \
   -h string:x-canonical-private-synchronous:screenshot)
