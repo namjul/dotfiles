@@ -10,6 +10,7 @@ description: "Rules for documentation, including one source of truth per fact, w
 
 - Give each fact one source of truth. Do not duplicate information in text.
 - Match a document's length to what its purpose needs: cover the substance, without filler sections, repeated summaries, or boilerplate.
+- Never document a UI path, CLI flag, or endpoint that was not directly verified against the tool, source, or official docs.
 
 ## Documents
 

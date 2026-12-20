@@ -29,9 +29,9 @@ explore              gesture
                      evidence (optional)
 ```
 
-Transition: when the claim becomes falsifiable, motion shifts from thinking to the system. Result: a coherent schema, established through accumulated co-variances.
-
 Write one document per step, using that step's reference. Read the reference before writing the document. Use its headings, in its order. These documents are the whole record.
+
+**Step gate:** Complete one step at a time, present the document, and stop. Only explicit human confirmation allows moving to the next step.
 
 ## Workflow
 
@@ -39,10 +39,10 @@ Write one document per step, using that step's reference. Read the reference bef
 2. Read [references/gesture.md](references/gesture.md) and write the gesture.
 3. Read [references/contact-test.md](references/contact-test.md) and write the contact test. Do not change the system until "What would falsify this claim?", "How will we check?", and "When will we check?" are filled. A feedback gesture does not change the system.
 4. Read [references/design.md](references/design.md). Write the full document when the change touches several parts, adds a dependency, changes how data is stored, or carries a security, performance, or migration risk. Otherwise write Approach only.
-5. Read [references/tasks.md](references/tasks.md) and write the tasks. Then do them.
+5. Read [references/tasks.md](references/tasks.md) and write the tasks. Wait for human confirmation before doing them.
 6. Evidence is optional. When you write it, do so at the contact test's date or condition. Read [references/evidence.md](references/evidence.md) first. Learning is the schema that cohered, not a ship.
 
-Put the documents where the user is already keeping this work. If they have not named a place, keep them in the conversation.
+Put the documents where the user is already keeping this work (for multi-gesture work, use `gesture-1.md` / `gesture-2.md` or per-gesture subdirectories). If they have not named a place, keep them in the conversation.
 
 ## References
 
