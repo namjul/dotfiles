@@ -11,6 +11,10 @@ Sessionx.vim
 # Nushell
 history.txt
 
+# Python
+__pycache__/
+*.pyc
+
 # Sops
 secrets_decrypted
 
