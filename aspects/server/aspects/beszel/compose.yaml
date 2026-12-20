@@ -32,7 +32,9 @@ services:
     environment:
       LISTEN: /beszel_socket/beszel.sock
       KEY: "${BESZEL_KEY:?}"
+      SKIP_SYSTEMD_LOGS: "true"
     volumes:
       - ${XDG_DATA_HOME}/beszel/socket:/beszel_socket
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/run/dbus/system_bus_socket:/var/run/dbus/system_bus_socket:ro
     restart: unless-stopped

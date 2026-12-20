@@ -15,8 +15,7 @@ services:
     env_file:
       - path: ${XDG_CONFIG_HOME}/opencloud/secrets.env
         required: false
-    # Kernel cmdline disables cgroup memory, so Docker cannot cap this container;
-    # the Go runtime's soft limit is the only guard against host-wide thrash.
+    # Soft memory limit for the Go runtime to guard against host-wide thrash.
     environment:
       GOMEMLIMIT: "6GiB"
       # Startup walk is the one thing that has twice taken the host down.

@@ -36,7 +36,7 @@ Deploy is **bootstrap-only** from the laptop: `mise run converge` → `mise boot
 
 **Tailscale:** `tailscaled` via bootstrap on **`converge`**; join from laptop **`tailscale:join`**. Laptop SSH ops live in **`aspects/server/mise.toml`**. Unix group **`homelab`** is declared in **`[bootstrap.groups]`** (before files); root is added via **`post-packages`** (`usermod`, not `[bootstrap.users]` — mise blocks managing `root`). **Syncthing:** the hub is published at `sync.homelab.xyz` through Caddy. The Caddy site and the sync listener bind the current `DNS_SERVER_IP`; the GUI process listens on `127.0.0.1:8384`, and the sync listener uses TCP and UDP port `22000`. Discovery, relays, NAT traversal, and the default folder are disabled by the Syncthing aspect; devices and folders remain in its mounted configuration across converges.
 
-**Host timezone:** set by the `bootstrap` task (mise runs it at the end of every converge) — the Pi has no battery-backed clock and Raspberry Pi OS ships `Europe/London`, so the zone is asserted rather than copied in.
+**Host timezone & memory cgroups:** set by the `bootstrap` task (mise runs it at the end of every converge). Raspberry Pi OS ships `Europe/London` (asserted to `Europe/Vienna`) and firmware defaults to `cgroup_disable=memory` (`cgroup_memory=1 cgroup_enable=memory` are ensured in `/boot/firmware/cmdline.txt` so Docker memory accounting and Beszel container stats work, writing `/var/run/reboot-required` until rebooted).
 
 **Health:** Gatus at `health.homelab.xyz` with per-aspect probe drop-ins under `$XDG_CONFIG_HOME/health/config/`. SQLite history at `$XDG_DATA_HOME/health/data.db`. Local listener `127.0.0.1:8085`.
 

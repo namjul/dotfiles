@@ -228,6 +228,33 @@ if [[ "$(timedatectl show -p Timezone --value)" != "Europe/Vienna" ]]; then
   echo "timezone -> Europe/Vienna"
 fi
 
+# Raspberry Pi firmware injects cgroup_disable=memory unless cmdline.txt enables it;
+# Docker memory limits and Beszel container metrics require the memory controller.
+cmdline_file=/boot/firmware/cmdline.txt
+if [[ -s "$cmdline_file" ]]; then
+  IFS= read -r cmdline < "$cmdline_file" || true
+  if [[ -n "$cmdline" ]]; then
+    updated_cmdline="$cmdline"
+    for flag in cgroup_memory=1 cgroup_enable=memory; do
+      if [[ " $updated_cmdline " != *" $flag "* ]]; then
+        updated_cmdline="${updated_cmdline} ${flag}"
+      fi
+    done
+    if [[ "$updated_cmdline" != "$cmdline" ]]; then
+      tmp_cmdline="${cmdline_file}.tmp"
+      printf '%s\\n' "$updated_cmdline" > "$tmp_cmdline"
+      mv "$tmp_cmdline" "$cmdline_file"
+      echo "cmdline -> enabled memory cgroups"
+    fi
+    if [[ " $(cat /proc/cmdline) " == *" cgroup_disable=memory "* ]] || ! grep -Eq '^memory[[:space:]].*[[:space:]]1$' /proc/cgroups; then
+      if [[ ! -f /var/run/reboot-required ]] || ! grep -q 'memory cgroups' /var/run/reboot-required; then
+        echo "*** System restart required (memory cgroups) ***" >> /var/run/reboot-required
+      fi
+      echo "NOTE: Reboot required to activate memory cgroups. Run: mise run reboot-if-required"
+    fi
+  fi
+fi
+
 # Persist server manifests for daily local Renovate scans (staging dir is ephemeral).
 install -d -g homelab -m 2750 /root/.local/share/renovate/source
 rsync -a --delete --delete-excluded --chmod=Dg+rx,Fg+r \
