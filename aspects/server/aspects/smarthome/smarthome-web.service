@@ -8,9 +8,12 @@ Type=simple
 WorkingDirectory=/root/.config/smarthome/web
 Environment=HOME=/root
 Environment=MQTT_URL=mqtt://127.0.0.1:1883
-Environment=LIGHT_TOPIC={{ vars.LIGHT_TOPIC }}
+Environment=DATA_DIR=/root/.local/share/smarthome
+Environment=SMARTHOME_TZ={{ vars.SMARTHOME_TZ }}
+Environment=SMARTHOME_LAT={{ vars.SMARTHOME_LAT }}
+Environment=SMARTHOME_LON={{ vars.SMARTHOME_LON }}
 Environment=PORT=8093
-ExecStart=/root/.local/bin/mise exec deno -- deno run --allow-net --allow-env --allow-read server.ts
+ExecStart=/root/.local/bin/mise exec deno -- deno run --allow-net --allow-env --allow-read --allow-write=/root/.local/share/smarthome server.ts
 NoNewPrivileges=yes
 Restart=always
 RestartSec=2

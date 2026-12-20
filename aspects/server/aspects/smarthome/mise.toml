@@ -8,7 +8,8 @@ MOSQUITTO_VERSION = "2.1.4-alpine"
 ZIGBEE_DEVICE = "auto"
 ZIGBEE_ADAPTER = "zstack"
 SMARTHOME_TZ = "Europe/Vienna"
-LIGHT_TOPIC = "zigbee2mqtt/studio_light_floalt"
+SMARTHOME_LAT = "48.2082"
+SMARTHOME_LON = "16.3738"
 
 
 [bootstrap.files."/etc/caddy/conf.d/smarthome.caddy"]
@@ -70,6 +71,14 @@ group = "homelab"
 mode = "2770"
 
 [bootstrap.directories."/root/.local/share/smarthome/zigbee2mqtt"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.directories."/root/.local/share/smarthome/couplings"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.directories."/root/.local/share/smarthome/trajectories"]
 group = "homelab"
 mode = "2770"
 

@@ -1,13 +1,53 @@
 {
   "version": "5",
   "specifiers": {
+    "jsr:@std/yaml@1.2.0": "1.2.0",
+    "npm:@evolu/common@8.30.0": "8.30.0",
+    "npm:@marcbachmann/cel-js@8.0.0": "8.0.0",
+    "npm:@tailwindcss/browser@4.3.5": "4.3.5",
     "npm:alpinejs@3.17.6": "3.17.6",
     "npm:hono@4.13.27": "4.13.27",
-    "npm:mqtt@5.17.0": "5.17.0"
+    "npm:mqtt@5.17.0": "5.17.0",
+    "npm:suncalc@2.1.4": "2.1.4",
+    "npm:xstate@6.0.0-beta.13": "6.0.0-beta.13"
+  },
+  "jsr": {
+    "@std/yaml@1.2.0": {
+      "integrity": "20beb41e4983ba3437dbefac62b14061ab058e8a187596f19d28ff9035f6e6cf"
+    }
   },
   "npm": {
     "@babel/runtime@7.29.19": {
       "integrity": "sha512-+JezpAGYSxs8/Yd+4fNxF/LkLzqd/YXn6RGpTsU4peX1EhXkUUYJ/A4fgEDh74BRCaznV/1jaN7ovUS+xN/Hbg=="
+    },
+    "@evolu/common@8.30.0": {
+      "integrity": "sha512-QxYj0jgFRpnCBNT0+ZeQFNSY3niSvkX1ecks1brm5ONLPp+Vw7kb+Q2tQNuSND0ZOK+TC/lHvCYbEkOgYSNavg==",
+      "dependencies": [
+        "@noble/ciphers",
+        "@noble/hashes",
+        "@scure/bip39",
+        "kysely",
+        "random"
+      ]
+    },
+    "@marcbachmann/cel-js@8.0.0": {
+      "integrity": "sha512-oaTrAziGr3zDLFiMt/yLU3nZuRMawyWQB5X1a0I7s9eGy3JYzX9l8ZXXHyMd64nzbeVFZTewuUShwsZQdK6UCA==",
+      "bin": true
+    },
+    "@noble/ciphers@2.4.0": {
+      "integrity": "sha512-AnjFn0Jv92laAkvMrghlFZq4qQCIN/4DxFV/eooqtC2YTjB7kBeLMS2T9KJX4Dn+ZVXLOwK0lSgqDtx9gvxtiw=="
+    },
+    "@noble/hashes@2.4.0": {
+      "integrity": "sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA=="
+    },
+    "@scure/bip39@2.4.0": {
+      "integrity": "sha512-82dxFbZUYboyOf0AXiydsQrFQ5Q4h9mX+O2UkE91ROYmsc0BKMGZLwDmy96Jpa2+vrtoxomjUhy1RPIgH/r2nA==",
+      "dependencies": [
+        "@noble/hashes"
+      ]
+    },
+    "@tailwindcss/browser@4.3.5": {
+      "integrity": "sha512-jm+efl1BzNaCMLSd1gSApQjaXYbuiwUtJLVPA2JVEZqN1MluOlZLR2LVnWvokY9B6Di1uJKq4SGMS/rupr0kbg=="
     },
     "@types/node@26.6.12": {
       "integrity": "sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg==",
@@ -125,6 +165,9 @@
     "ip-address@10.7.7": {
       "integrity": "sha512-He15rAs4jip5AEAz7XM9L+S6Y8LBMIDj6YewbYuJfmDnOCKWb+3TLOGnHFBTAIW7wpm5ohtZ+Xyo5PEaG+O2vQ=="
     },
+    "kysely@0.29.7": {
+      "integrity": "sha512-fmIq+7kv4WbFm2tcfznRzikqB4cuNpgZ40PSU2fAJ2/OO5XhojqnTPrmgrCjYSRJVwBln03XcRXJGnw9H099IQ=="
+    },
     "lru-cache@10.4.3": {
       "integrity": "sha512-JNAzZcXrCt42VGLuYz0zfAzDfAvJWW6AfYlDBQyDV5DClI2m5sAmK+OIO7s59XfsRsWHp02jAJrRadPRGTt6SQ=="
     },
@@ -169,6 +212,9 @@
     "process@0.11.10": {
       "integrity": "sha512-cdGef/drWFoydD1JsMzuFf8100nZl+GT+yacc2bEced5f9Rjk4z+WtFUTBu9PhOi9j/jfmBPu0mMEY4wIdAF8A=="
     },
+    "random@5.5.1": {
+      "integrity": "sha512-2TIJKf/BGjy0FGeZaan2+a/vq37afbSyscquADMFC13KBjFmg+10T/TkACpP9GMHfbEruKYbHqq0rjCA9x8gNA=="
+    },
     "readable-stream@3.6.2": {
       "integrity": "sha512-9u/sniCrY3D5WdsERHzHE4G2YCXqoG5FTHUiCC4SIbr6XcLZBY05ya9EKjYek9O5xOAwjGq+1JdGBAS7Q9ScoA==",
       "dependencies": [
@@ -211,6 +257,9 @@
       "dependencies": [
         "safe-buffer"
       ]
+    },
+    "suncalc@2.1.4": {
+      "integrity": "sha512-V7oSdbSezigEpbqnNWKujDlZaE/QA/0w5IbP/vXX+eIF+EtiE8e9BkSapsOFZc84jJkI3QlklYTWtMqzj9tZQg=="
     },
     "tslib@2.9.1": {
       "integrity": "sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA=="
@@ -261,13 +310,23 @@
     },
     "ws@8.23.2": {
       "integrity": "sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g=="
+    },
+    "xstate@6.0.0-beta.13": {
+      "integrity": "sha512-RyoiIi6WhouQLkiIR4tyxaZwJAXFE7gayDE4j3q/cv1H3vXCPrivtLu35h7hivJ2lccsM+RfEuhnOqXStDQjMw==",
+      "bin": true
     }
   },
   "workspace": {
     "dependencies": [
+      "jsr:@std/yaml@1.2.0",
+      "npm:@evolu/common@8.30.0",
+      "npm:@marcbachmann/cel-js@8.0.0",
+      "npm:@tailwindcss/browser@4.3.5",
       "npm:alpinejs@3.17.6",
       "npm:hono@4.13.27",
-      "npm:mqtt@5.17.0"
+      "npm:mqtt@5.17.0",
+      "npm:suncalc@2.1.4",
+      "npm:xstate@6.0.0-beta.13"
     ]
   }
 }
