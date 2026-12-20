@@ -2,7 +2,7 @@
 
 [vars]
 # renovate: datasource=docker depName=docker.io/actualbudget/actual-server
-ACTUAL_VERSION = "26.10.0-alpine"
+ACTUAL_VERSION = "26.12.0-alpine"
 
 [bootstrap.files."/etc/caddy/conf.d/actualbudget.caddy"]
 source = "caddyfile"
