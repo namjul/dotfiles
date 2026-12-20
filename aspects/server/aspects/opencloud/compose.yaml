@@ -15,12 +15,11 @@ services:
     env_file:
       - path: ${XDG_CONFIG_HOME}/opencloud/secrets.env
         required: false
-    # Soft memory limit for the Go runtime to guard against host-wide thrash.
+    # Hard cgroup cap contains both heap and page-cache spikes; GOMEMLIMIT keeps
+    # Go GC below it so the container does not hit the cgroup OOM ceiling.
+    mem_limit: 8g
     environment:
       GOMEMLIMIT: "6GiB"
-      # Startup walk is the one thing that has twice taken the host down.
-      # Disabled until the freeze cause is pinned; assimilation happens on demand.
-      STORAGE_USERS_POSIX_SCAN_FS: "false"
       OC_URL: "${OC_URL:?}"
       OC_INSECURE: "false"
       OC_EXCLUDE_RUN_SERVICES: "idp"
