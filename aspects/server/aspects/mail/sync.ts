@@ -2,11 +2,12 @@
 
 /** Append-only Gmail IMAP -> Maildir retriever with bounded UID windowing. */
 
+import * as Evolu from "@evolu/common";
 import { ImapFlow } from "imapflow";
 
 const WINDOW_SIZE = 10_000;
 const PROGRESS_EVERY = 50;
-const DEFAULT_RETRY_DELAYS: readonly number[] = [2, 5, 15];
+const DEFAULT_RETRY_SCHEDULE: Evolu.Schedule<Evolu.Millis> = Evolu.fromDelays("2s", "5s", "15s");
 const ENCODER = new TextEncoder();
 
 const TRANSIENT_CODES = new Set([
@@ -33,50 +34,55 @@ export interface FetchPayload {
   readonly mtimeSec: number | undefined;
 }
 
-export interface ImapClient {
-  readonly examine: (mailboxName: string) => Promise<MailboxInfo>;
-  readonly list: () => Promise<ReadonlyArray<string>>;
-  readonly uidSearch: (low: number, high: number) => Promise<ReadonlyArray<number>>;
-  readonly uidFetch: (uid: number) => Promise<FetchPayload | undefined>;
-  readonly close: () => Promise<void>;
-}
-
 export interface ConnectConfig {
   readonly host: string;
   readonly port: number;
   readonly timeoutMs: number;
   readonly user: string;
-  readonly password: string;
+  readonly password: Evolu.Redacted<string>;
 }
+
+export interface ImapClient extends AsyncDisposable {
+  readonly examine: (mailboxName: string) => Promise<MailboxInfo>;
+  readonly list: () => Promise<ReadonlyArray<string>>;
+  readonly uidSearch: (low: number, high: number) => Promise<ReadonlyArray<number>>;
+  readonly uidFetch: (uid: number) => Promise<FetchPayload | undefined>;
+}
+
+export interface ImapTransientError extends Evolu.Typed<"ImapTransientError"> {
+  readonly operation: string;
+  readonly message: string;
+}
+
+export interface ImapFatalError extends Evolu.Typed<"ImapFatalError"> {
+  readonly operation: string;
+  readonly message: string;
+}
+
+export interface StateMismatchError extends Evolu.Typed<"StateMismatchError"> {
+  readonly message: string;
+}
+
+export type SyncFailure = ImapTransientError | ImapFatalError | StateMismatchError;
 
 export interface SyncOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
-  readonly connect?: (config: ConnectConfig) => Promise<ImapClient>;
-  readonly retryDelays?: ReadonlyArray<number>;
+  readonly connect?: (
+    config: ConnectConfig,
+  ) => Promise<Evolu.Result<ImapClient, ImapTransientError | ImapFatalError>>;
+  readonly schedule?: Evolu.Schedule<unknown, SyncFailure>;
 }
 
-export class SyncError extends Error {
-  readonly operation: string;
-  readonly transient: boolean;
-
-  constructor(operation: string, cause: unknown, transient: boolean) {
-    const err = cause instanceof Error ? cause : new Error(String(cause));
-    super(`${operation}: ${err.name}: ${err.message}`, { cause: err });
-    this.name = "SyncError";
-    this.operation = operation;
-    this.transient = transient;
-  }
-}
-
-interface SyncState {
-  readonly mailbox: string;
-  readonly uidvalidity: number;
-  readonly last_uid: number;
-  readonly messages_downloaded: number;
-}
+const SyncState = Evolu.object({
+  mailbox: Evolu.NonEmptyTrimmedString,
+  uidvalidity: Evolu.NonNegativeInt,
+  last_uid: Evolu.NonNegativeInt,
+  messages_downloaded: Evolu.NonNegativeInt,
+});
+type SyncState = Evolu.InferType<typeof SyncState>;
 
 interface MailConfig extends ConnectConfig {
-  readonly mailboxName: string;
+  readonly mailboxName: Evolu.NonEmptyTrimmedString;
   readonly maildirPath: string;
   readonly stateDir: string;
   readonly maxMessages: number;
@@ -90,9 +96,6 @@ interface ImapErrorShape {
 }
 
 const isTransientImapError = (err: unknown): boolean => {
-  if (err instanceof SyncError) {
-    return err.transient;
-  }
   const shape = err as ImapErrorShape | undefined;
   if (
     shape?.authenticationFailed === true ||
@@ -110,14 +113,33 @@ const isTransientImapError = (err: unknown): boolean => {
   return false;
 };
 
-const runOp = async <T>(operation: string, fn: () => Promise<T>): Promise<T> => {
-  try {
-    return await fn();
-  } catch (err: unknown) {
-    if (err instanceof SyncError) {
-      throw err;
-    }
-    throw new SyncError(operation, err, isTransientImapError(err));
+const formatCause = (cause: unknown): string =>
+  cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause);
+
+const mapImapError = (
+  operation: string,
+  cause: unknown,
+): ImapTransientError | ImapFatalError => ({
+  type: isTransientImapError(cause) ? "ImapTransientError" : "ImapFatalError",
+  operation,
+  message: formatCause(cause),
+});
+
+const tryImap = <T>(
+  operation: string,
+  fn: () => Promise<T>,
+): Promise<Evolu.Result<T, ImapTransientError | ImapFatalError>> =>
+  Evolu.tryAsync(fn, (cause) => mapImapError(operation, cause));
+
+const formatFailure = (error: SyncFailure): string => {
+  switch (error.type) {
+    case "ImapTransientError":
+    case "ImapFatalError":
+      return `${error.operation}: ${error.message}`;
+    case "StateMismatchError":
+      return `load_state: ${error.message}`;
+    default:
+      return Evolu.exhaustiveCheck(error);
   }
 };
 
@@ -133,12 +155,14 @@ const parseInternalDate = (value: Date | string | undefined): number | undefined
   return undefined;
 };
 
-const connectImapFlow = async (config: ConnectConfig): Promise<ImapClient> => {
+const connectImapFlow = async (
+  config: ConnectConfig,
+): Promise<Evolu.Result<ImapClient, ImapTransientError | ImapFatalError>> => {
   const raw = new ImapFlow({
     host: config.host,
     port: config.port,
     secure: true,
-    auth: { user: config.user, pass: config.password },
+    auth: { user: config.user, pass: Evolu.revealRedacted(config.password) },
     logger: false,
     disableAutoIdle: true,
     connectionTimeout: config.timeoutMs,
@@ -148,16 +172,19 @@ const connectImapFlow = async (config: ConnectConfig): Promise<ImapClient> => {
   // ImapFlow extends EventEmitter; an unhandled socket 'error' event crashes Node/Deno.
   raw.on("error", () => {});
 
-  try {
-    await raw.connect();
-  } catch (err: unknown) {
-    raw.close();
-    const shape = err as ImapErrorShape | undefined;
-    const op = shape?.authenticationFailed === true ? "login" : "connect";
-    throw new SyncError(op, err, isTransientImapError(err));
+  const connected = await Evolu.tryAsync(
+    () => raw.connect(),
+    (cause) => {
+      raw.close();
+      const shape = cause as ImapErrorShape | undefined;
+      return mapImapError(shape?.authenticationFailed === true ? "login" : "connect", cause);
+    },
+  );
+  if (!connected.ok) {
+    return connected;
   }
 
-  return {
+  return Evolu.ok({
     examine: async (mailboxName: string): Promise<MailboxInfo> => {
       const box = await raw.mailboxOpen(mailboxName, { readOnly: true });
       return {
@@ -194,14 +221,14 @@ const connectImapFlow = async (config: ConnectConfig): Promise<ImapClient> => {
       };
     },
 
-    close: async (): Promise<void> => {
+    [Symbol.asyncDispose]: async (): Promise<void> => {
       try {
         await raw.logout();
       } catch {
         raw.close();
       }
     },
-  };
+  });
 };
 
 const writeAtomic = async (
@@ -211,25 +238,26 @@ const writeAtomic = async (
   mode: number,
   createNew: boolean,
 ): Promise<void> => {
-  const file = await Deno.open(
-    tmpPath,
-    createNew
-      ? { write: true, createNew: true, mode }
-      : { write: true, create: true, truncate: true, mode },
-  );
   try {
+    using file = await Deno.open(
+      tmpPath,
+      createNew
+        ? { write: true, createNew: true, mode }
+        : { write: true, create: true, truncate: true, mode },
+    );
     for (let offset = 0; offset < data.length;) {
       offset += await file.write(data.subarray(offset));
     }
     await file.sync();
   } catch (err: unknown) {
-    file.close();
     await Deno.remove(tmpPath).catch(() => {});
     throw err;
   }
-  file.close();
   await Deno.rename(tmpPath, destPath);
 };
+
+const toNonNegativeInt = (value: number): Evolu.NonNegativeInt =>
+  Evolu.getOrThrow(Evolu.NonNegativeInt.fromUnknown(value));
 
 const saveState = (stateFile: string, state: SyncState): Promise<void> => {
   const ordered = {
@@ -244,9 +272,9 @@ const saveState = (stateFile: string, state: SyncState): Promise<void> => {
 
 const loadState = async (
   stateFile: string,
-  mailboxName: string,
+  mailboxName: Evolu.NonEmptyTrimmedString,
   uidvalidity: number,
-): Promise<SyncState> => {
+): Promise<Evolu.Result<SyncState, StateMismatchError>> => {
   let raw: string;
   try {
     raw = await Deno.readTextFile(stateFile);
@@ -254,37 +282,36 @@ const loadState = async (
     if (err instanceof Deno.errors.NotFound) {
       const initial: SyncState = {
         mailbox: mailboxName,
-        uidvalidity,
-        last_uid: 0,
-        messages_downloaded: 0,
+        uidvalidity: toNonNegativeInt(uidvalidity),
+        last_uid: toNonNegativeInt(0),
+        messages_downloaded: toNonNegativeInt(0),
       };
       await saveState(stateFile, initial);
-      return initial;
+      return Evolu.ok(initial);
     }
     throw err;
   }
 
-  const parsed = JSON.parse(raw) as Partial<SyncState>;
-  if (parsed.mailbox !== mailboxName) {
-    throw new SyncError(
-      "load_state",
-      new Error(`State mailbox mismatch: state has ${JSON.stringify(parsed.mailbox)}, config has ${JSON.stringify(mailboxName)}`),
-      false,
-    );
+  const parsed = SyncState.fromUnknown(JSON.parse(raw));
+  if (!parsed.ok) {
+    return Evolu.err({
+      type: "StateMismatchError",
+      message: `Invalid state file ${stateFile}: ${JSON.stringify(parsed.error)}`,
+    });
   }
-  if (parsed.uidvalidity !== uidvalidity) {
-    throw new SyncError(
-      "load_state",
-      new Error(`IMAP UIDVALIDITY changed (${String(parsed.uidvalidity)} -> ${uidvalidity}); refusing to guess state`),
-      false,
-    );
+  if (parsed.value.mailbox !== mailboxName) {
+    return Evolu.err({
+      type: "StateMismatchError",
+      message: `State mailbox mismatch: state has ${JSON.stringify(parsed.value.mailbox)}, config has ${JSON.stringify(mailboxName)}`,
+    });
   }
-  return {
-    mailbox: mailboxName,
-    uidvalidity,
-    last_uid: Number(parsed.last_uid ?? 0),
-    messages_downloaded: Number(parsed.messages_downloaded ?? 0),
-  };
+  if (parsed.value.uidvalidity !== uidvalidity) {
+    return Evolu.err({
+      type: "StateMismatchError",
+      message: `IMAP UIDVALIDITY changed (${parsed.value.uidvalidity} -> ${uidvalidity}); refusing to guess state`,
+    });
+  }
+  return Evolu.ok(parsed.value);
 };
 
 let maildirSeq = 0;
@@ -312,12 +339,12 @@ const deliverMaildir = async (
 const requireEnv = (
   env: Readonly<Record<string, string | undefined>>,
   key: string,
-): string => {
-  const value = env[key];
-  if (!value) {
-    throw new Error(`Missing required environment variable: ${key}`);
+): Evolu.NonEmptyTrimmedString => {
+  const res = Evolu.NonEmptyTrimmedString.fromUnknown(env[key]);
+  if (!res.ok) {
+    throw new Error(`Missing or empty environment variable: ${key}`);
   }
-  return value;
+  return res.value;
 };
 
 const parseIntEnv = (raw: string, key: string): number => {
@@ -337,7 +364,7 @@ const readConfig = async (
     port: parseIntEnv(env["MAIL_IMAP_PORT"] ?? "993", "MAIL_IMAP_PORT"),
     timeoutMs: parseIntEnv(env["MAIL_IMAP_TIMEOUT"] ?? "60", "MAIL_IMAP_TIMEOUT") * 1000,
     user: requireEnv(env, "MAIL_GMAIL_USER"),
-    password: (await Deno.readTextFile(passwordFile)).trim(),
+    password: Evolu.createRedacted((await Deno.readTextFile(passwordFile)).trim()),
     mailboxName: requireEnv(env, "MAIL_GMAIL_MAILBOX"),
     maildirPath: requirePaths ? requireEnv(env, "MAIL_DIR") : "",
     stateDir: requirePaths ? requireEnv(env, "MAIL_STATE_DIR") : "",
@@ -346,29 +373,41 @@ const readConfig = async (
   };
 };
 
-const listFolders = async (
+const listFolders = (
   env: Readonly<Record<string, string | undefined>>,
-): Promise<void> => {
+): Evolu.Task<void, SyncFailure> =>
+async () => {
   const cfg = await readConfig(env, false);
-  const client = await runOp("connect", () => connectImapFlow(cfg));
-  try {
-    for (const folder of await runOp("list", () => client.list())) {
-      console.log(folder);
-    }
-    const info = await runOp("examine", () => client.examine(cfg.mailboxName));
-    console.log(
-      `\nEXAMINE ${cfg.mailboxName}: OK (exists=${info.exists} uidvalidity=${info.uidvalidity} uidnext=${info.uidnext})`,
-    );
-  } finally {
-    await client.close();
+  const connRes = await connectImapFlow(cfg);
+  if (!connRes.ok) {
+    return connRes;
   }
+  await using client = connRes.value;
+
+  const listRes = await tryImap("list", () => client.list());
+  if (!listRes.ok) {
+    return listRes;
+  }
+  for (const folder of listRes.value) {
+    console.log(folder);
+  }
+
+  const infoRes = await tryImap("examine", () => client.examine(cfg.mailboxName));
+  if (!infoRes.ok) {
+    return infoRes;
+  }
+  console.log(
+    `\nEXAMINE ${cfg.mailboxName}: OK (exists=${infoRes.value.exists} uidvalidity=${infoRes.value.uidvalidity} uidnext=${infoRes.value.uidnext})`,
+  );
+  return Evolu.ok();
 };
 
-export const sync = async (options?: SyncOptions): Promise<void> => {
+export const sync = (options?: SyncOptions): Evolu.Task<void, SyncFailure | Evolu.AbortError> =>
+async (run) => {
   const env = options?.env ?? Deno.env.toObject();
   const cfg = await readConfig(env, true);
   const connect = options?.connect ?? connectImapFlow;
-  const retryDelays = options?.retryDelays ?? DEFAULT_RETRY_DELAYS;
+  const schedule = options?.schedule ?? DEFAULT_RETRY_SCHEDULE;
 
   await Deno.mkdir(`${cfg.maildirPath}/cur`, { recursive: true });
   await Deno.mkdir(`${cfg.maildirPath}/new`, { recursive: true });
@@ -384,102 +423,131 @@ export const sync = async (options?: SyncOptions): Promise<void> => {
   let lastUid = 0;
   let totalDownloaded = 0;
   let maxUid = 0;
+  let upToDate = false;
 
-  while (true) {
-    let client: ImapClient | undefined;
-    try {
-      client = await runOp("connect", () => connect(cfg));
-      const info = await runOp("examine", () => client!.examine(cfg.mailboxName));
-      let state = await loadState(stateFile, cfg.mailboxName, info.uidvalidity);
-
-      lastUid = state.last_uid;
-      totalDownloaded = state.messages_downloaded;
-      maxUid = Math.max(0, info.uidnext - 1);
-
-      if (!connectedOnce) {
-        console.log(
-          `mail: connected mailbox=${JSON.stringify(cfg.mailboxName)} server_messages=${info.exists} uidvalidity=${info.uidvalidity} last_uid=${lastUid} max_uid=${maxUid}`,
-        );
-        connectedOnce = true;
-      } else {
-        console.log(
-          `mail: reconnected attempt=${reconnects} last_uid=${lastUid}/${maxUid} fetched=${fetchedCount}`,
-        );
-      }
-
-      if (lastUid >= maxUid) {
-        if (fetchedCount === 0) {
-          console.log(`mail: up to date (total_downloaded=${totalDownloaded})`);
-          return;
-        }
-        break;
-      }
-
-      for (let cursor = lastUid + 1; cursor <= maxUid && !hitCap;) {
-        const windowEnd = Math.min(cursor + WINDOW_SIZE - 1, maxUid);
-        const uids = await runOp(`search ${cursor}:${windowEnd}`, () =>
-          client!.uidSearch(cursor, windowEnd)
-        );
-
-        for (const uid of uids) {
-          const payload = await runOp(`fetch uid=${uid}`, () => client!.uidFetch(uid));
-          if (payload === undefined) {
-            console.log(`mail: uid=${uid} vanished before fetch; skipping`);
-            lastUid = uid;
-            state = { ...state, last_uid: lastUid };
-            await saveState(stateFile, state);
-            continue;
-          }
-
-          await deliverMaildir(cfg.maildirPath, payload.rawBytes, payload.mtimeSec);
-          fetchedCount += 1;
-          fetchedBytes += payload.rawBytes.length;
-          totalDownloaded += 1;
-          lastUid = uid;
-          state = { ...state, last_uid: lastUid, messages_downloaded: totalDownloaded };
-          await saveState(stateFile, state);
-
-          if (fetchedCount % PROGRESS_EVERY === 0) {
-            const mb = (fetchedBytes / (1024 * 1024)).toFixed(1);
-            console.log(
-              `mail: progress fetched=${fetchedCount} (${mb} MiB) total=${totalDownloaded} last_uid=${lastUid}/${maxUid}`,
-            );
-          }
-
-          if (fetchedCount >= cfg.maxMessages || fetchedBytes >= cfg.maxBytes) {
-            hitCap = true;
-            break;
-          }
-        }
-
-        if (!hitCap) {
-          lastUid = Math.max(lastUid, windowEnd);
-          state = { ...state, last_uid: lastUid };
-          await saveState(stateFile, state);
-          cursor = windowEnd + 1;
-        }
-      }
-
-      break;
-    } catch (err: unknown) {
-      if (err instanceof SyncError && err.transient) {
-        await client?.close();
-        client = undefined;
-        const delay = retryDelays[reconnects];
-        if (delay === undefined) {
-          throw err;
-        }
-        reconnects += 1;
-        console.error(
-          `mail: transient error during ${err.message}; reconnecting in ${delay}s (${reconnects}/${retryDelays.length})`,
-        );
-        await new Promise((resolve) => setTimeout(resolve, delay * 1000));
-        continue;
-      }
-      throw err;
-    } finally {
-      await client?.close();
+  const attemptSync: Evolu.Task<void, SyncFailure> = async () => {
+    const connRes = await connect(cfg);
+    if (!connRes.ok) {
+      return connRes;
     }
+    await using client = connRes.value;
+
+    const infoRes = await tryImap("examine", () => client.examine(cfg.mailboxName));
+    if (!infoRes.ok) {
+      return infoRes;
+    }
+    const info = infoRes.value;
+
+    const stateRes = await loadState(stateFile, cfg.mailboxName, info.uidvalidity);
+    if (!stateRes.ok) {
+      return stateRes;
+    }
+    let state = stateRes.value;
+
+    lastUid = state.last_uid;
+    totalDownloaded = state.messages_downloaded;
+    maxUid = Math.max(0, info.uidnext - 1);
+
+    if (!connectedOnce) {
+      console.log(
+        `mail: connected mailbox=${JSON.stringify(cfg.mailboxName)} server_messages=${info.exists} uidvalidity=${info.uidvalidity} last_uid=${lastUid} max_uid=${maxUid}`,
+      );
+      connectedOnce = true;
+    } else {
+      console.log(
+        `mail: reconnected attempt=${reconnects} last_uid=${lastUid}/${maxUid} fetched=${fetchedCount}`,
+      );
+    }
+
+    if (lastUid >= maxUid) {
+      if (fetchedCount === 0) {
+        upToDate = true;
+      }
+      return Evolu.ok();
+    }
+
+    for (let cursor = lastUid + 1; cursor <= maxUid && !hitCap;) {
+      const windowEnd = Math.min(cursor + WINDOW_SIZE - 1, maxUid);
+      const uidsRes = await tryImap(`search ${cursor}:${windowEnd}`, () =>
+        client.uidSearch(cursor, windowEnd)
+      );
+      if (!uidsRes.ok) {
+        return uidsRes;
+      }
+
+      for (const uid of uidsRes.value) {
+        const fetchRes = await tryImap(`fetch uid=${uid}`, () => client.uidFetch(uid));
+        if (!fetchRes.ok) {
+          return fetchRes;
+        }
+        const payload = fetchRes.value;
+        if (payload === undefined) {
+          console.log(`mail: uid=${uid} vanished before fetch; skipping`);
+          lastUid = uid;
+          state = { ...state, last_uid: toNonNegativeInt(lastUid) };
+          await saveState(stateFile, state);
+          continue;
+        }
+
+        await deliverMaildir(cfg.maildirPath, payload.rawBytes, payload.mtimeSec);
+        fetchedCount += 1;
+        fetchedBytes += payload.rawBytes.length;
+        totalDownloaded += 1;
+        lastUid = uid;
+        state = {
+          ...state,
+          last_uid: toNonNegativeInt(lastUid),
+          messages_downloaded: toNonNegativeInt(totalDownloaded),
+        };
+        await saveState(stateFile, state);
+
+        if (fetchedCount % PROGRESS_EVERY === 0) {
+          const mb = (fetchedBytes / (1024 * 1024)).toFixed(1);
+          console.log(
+            `mail: progress fetched=${fetchedCount} (${mb} MiB) total=${totalDownloaded} last_uid=${lastUid}/${maxUid}`,
+          );
+        }
+
+        if (fetchedCount >= cfg.maxMessages || fetchedBytes >= cfg.maxBytes) {
+          hitCap = true;
+          break;
+        }
+      }
+
+      if (!hitCap) {
+        lastUid = Math.max(lastUid, windowEnd);
+        state = { ...state, last_uid: toNonNegativeInt(lastUid) };
+        await saveState(stateFile, state);
+        cursor = windowEnd + 1;
+      }
+    }
+
+    return Evolu.ok();
+  };
+
+  const result = await run(
+    Evolu.retry(attemptSync, schedule, {
+      shouldRetry: (error) => error.type === "ImapTransientError",
+      onRetry: ({ error, attempt, delay }) => {
+        reconnects = attempt;
+        const delaySec = (delay / 1000).toFixed(delay % 1000 === 0 ? 0 : 1);
+        console.error(
+          `mail: transient error during ${formatFailure(error)}; reconnecting in ${delaySec}s (attempt ${attempt})`,
+        );
+      },
+    }),
+  );
+
+  if (!result.ok) {
+    if (Evolu.AbortError.is(result.error)) {
+      return Evolu.err(result.error);
+    }
+    return Evolu.err(result.error.lastError);
+  }
+
+  if (upToDate) {
+    console.log(`mail: up to date (total_downloaded=${totalDownloaded})`);
+    return Evolu.ok();
   }
 
   const mb = (fetchedBytes / (1024 * 1024)).toFixed(2);
@@ -489,6 +557,7 @@ export const sync = async (options?: SyncOptions): Promise<void> => {
   console.log(
     `mail: done (${reason}) fetched=${fetchedCount} (${mb} MiB) total=${totalDownloaded} last_uid=${lastUid}/${maxUid} (${pct}%)${reconnectSuffix}`,
   );
+  return Evolu.ok();
 };
 
 const recordErrorFile = async (
@@ -503,22 +572,34 @@ const recordErrorFile = async (
   await Deno.writeTextFile(errPath, singleLine + "\n").catch(() => {});
 };
 
+const unwrapDefect = (err: unknown): Error => {
+  if (Evolu.AbortError.is(err)) {
+    const reason = err.reason as { readonly defect?: unknown } | undefined;
+    if (reason?.defect !== undefined) {
+      return reason.defect instanceof Error ? reason.defect : new Error(String(reason.defect));
+    }
+  }
+  return err instanceof Error ? err : new Error(String(err));
+};
+
 const main = async (): Promise<number> => {
   const env = Deno.env.toObject();
   try {
-    if (Deno.args.includes("--list-folders")) {
-      await listFolders(env);
-    } else {
-      await sync({ env });
+    await using run = Evolu.createRun();
+    const task = Deno.args.includes("--list-folders") ? listFolders(env) : sync({ env });
+    const result = await run(task);
+    if (result.ok) {
+      return 0;
     }
-    return 0;
+    if (Evolu.AbortError.is(result.error)) {
+      throw result.error;
+    }
+    const msg = formatFailure(result.error);
+    await recordErrorFile(env, msg);
+    console.error(`mail: error: ${msg}`);
+    return 1;
   } catch (err: unknown) {
-    if (err instanceof SyncError) {
-      await recordErrorFile(env, err.message);
-      console.error(`mail: error: ${err.message}`);
-      return 1;
-    }
-    const unexpected = err instanceof Error ? err : new Error(String(err));
+    const unexpected = unwrapDefect(err);
     const msg = `unexpected ${unexpected.name}: ${unexpected.message}`;
     await recordErrorFile(env, msg);
     console.error(`mail: error: ${msg}`);

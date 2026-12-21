@@ -1,5 +1,6 @@
 {
   "imports": {
+    "@evolu/common": "npm:@evolu/common@8.30.0",
     "imapflow": "npm:imapflow@2.15.1"
   },
   "compilerOptions": {

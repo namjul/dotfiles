@@ -1,14 +1,7 @@
-import { type ImapClient, sync, SyncError } from "./sync.ts";
+import * as Evolu from "@evolu/common";
+import { type ImapClient, sync } from "./sync.ts";
 
 const ENCODER = new TextEncoder();
-
-const assertEquals = (actual: unknown, expected: unknown, label: string): void => {
-  const a = JSON.stringify(actual);
-  const e = JSON.stringify(expected);
-  if (a !== e) {
-    throw new Error(`${label}: expected ${e}, got ${a}`);
-  }
-};
 
 const fakeClient = (
   messages: Readonly<Record<number, Uint8Array>>,
@@ -29,7 +22,7 @@ const fakeClient = (
       const rawBytes = messages[uid];
       return Promise.resolve(rawBytes ? { rawBytes, mtimeSec: 1614499395 } : undefined);
     },
-    close: () => Promise.resolve(),
+    [Symbol.asyncDispose]: () => Promise.resolve(),
   };
 };
 
@@ -63,6 +56,7 @@ const withTempEnv = async (
 
 Deno.test("mid-fetch drop reconnects from last_uid without skipping, duplicating, or exceeding cap", async () => {
   await withTempEnv({ MAIL_MAX_MESSAGES_PER_SESSION: "4" }, async ({ maildir, stateFile, env }) => {
+    await using run = Evolu.testCreateRun();
     const messages: Record<number, Uint8Array> = {
       10: ENCODER.encode("msg-10"),
       11: ENCODER.encode("msg-11"),
@@ -78,7 +72,15 @@ Deno.test("mid-fetch drop reconnects from last_uid without skipping, duplicating
     ];
     let idx = 0;
 
-    await sync({ env, connect: () => Promise.resolve(clients[idx++]!), retryDelays: [0, 0, 0] });
+    Evolu.assertOk(
+      await run(
+        sync({
+          env,
+          connect: () => Promise.resolve(Evolu.ok(clients[idx++]!)),
+          schedule: Evolu.recurs(3),
+        }),
+      ),
+    );
 
     const delivered: string[] = [];
     for await (const e of Deno.readDir(`${maildir}/new`)) {
@@ -87,70 +89,82 @@ Deno.test("mid-fetch drop reconnects from last_uid without skipping, duplicating
     let tmpFiles = 0;
     for await (const _e of Deno.readDir(`${maildir}/tmp`)) tmpFiles += 1;
 
-    assertEquals(delivered.sort(), ["msg-10", "msg-11", "msg-12", "msg-13"], "delivered messages");
-    assertEquals(tmpFiles, 0, "maildir/tmp empty");
-    assertEquals(JSON.parse(await Deno.readTextFile(stateFile)), {
-      last_uid: 13,
-      mailbox: "[Gmail]/Alle Nachrichten",
-      messages_downloaded: 4,
-      uidvalidity: 42,
-    }, "checkpoint state");
+    Evolu.assert(
+      JSON.stringify(delivered.sort()) === JSON.stringify(["msg-10", "msg-11", "msg-12", "msg-13"]),
+      "delivered messages",
+    );
+    Evolu.assert(tmpFiles === 0, "maildir/tmp empty");
+    Evolu.assert(
+      JSON.stringify(JSON.parse(await Deno.readTextFile(stateFile))) === JSON.stringify({
+        last_uid: 13,
+        mailbox: "[Gmail]/Alle Nachrichten",
+        messages_downloaded: 4,
+        uidvalidity: 42,
+      }),
+      "checkpoint state",
+    );
   });
 });
 
 Deno.test("auth failure and UIDVALIDITY change fail fast; exhausted retries preserve prior checkpoint", async () => {
   await withTempEnv({}, async ({ stateFile, env }) => {
+    await using run = Evolu.testCreateRun();
+
     let authAttempts = 0;
-    let authErr: unknown;
-    try {
-      await sync({
+    const authRes = await run(
+      sync({
         env,
         connect: () => {
           authAttempts += 1;
-          return Promise.reject(makeError("bad auth", { authenticationFailed: true, responseStatus: "NO" }));
+          return Promise.resolve(
+            Evolu.err({ type: "ImapFatalError", operation: "login", message: "bad auth" }),
+          );
         },
-        retryDelays: [0, 0, 0],
-      });
-    } catch (e: unknown) {
-      authErr = e;
-    }
-    assertEquals(authAttempts, 1, "auth failure does not retry");
-    assertEquals(authErr instanceof SyncError && authErr.transient, false, "auth non-transient");
+        schedule: Evolu.recurs(3),
+      }),
+    );
+    Evolu.assertErr(authRes);
+    Evolu.assert(authAttempts === 1, "auth failure does not retry");
+    Evolu.assert(authRes.error.type === "ImapFatalError", "auth non-transient");
 
     const messages: Record<number, Uint8Array> = { 10: ENCODER.encode("ok"), 11: ENCODER.encode("bad") };
     let attempts = 0;
-    let dropErr: unknown;
-    try {
-      await sync({
+    const dropRes = await run(
+      sync({
         env,
         connect: () => {
           attempts += 1;
-          return Promise.resolve(fakeClient(messages, { fetchErrors: { 11: makeError("reset", { code: "ECONNRESET" }) } }));
+          return Promise.resolve(
+            Evolu.ok(fakeClient(messages, { fetchErrors: { 11: makeError("reset", { code: "ECONNRESET" }) } })),
+          );
         },
-        retryDelays: [0, 0, 0],
-      });
-    } catch (e: unknown) {
-      dropErr = e;
-    }
-    assertEquals(attempts, 4, "1 initial + 3 retries");
-    assertEquals(dropErr instanceof SyncError ? dropErr.operation : undefined, "fetch uid=11", "failing op");
-    assertEquals((JSON.parse(await Deno.readTextFile(stateFile)) as { last_uid: number }).last_uid, 10, "uid 10 saved");
+        schedule: Evolu.recurs(3),
+      }),
+    );
+    Evolu.assertErr(dropRes);
+    Evolu.assert(attempts === 4, "1 initial + 3 retries");
+    Evolu.assert(
+      dropRes.error.type === "ImapTransientError" && dropRes.error.operation === "fetch uid=11",
+      "failing op preserved",
+    );
+    Evolu.assert(
+      (JSON.parse(await Deno.readTextFile(stateFile)) as { last_uid: number }).last_uid === 10,
+      "uid 10 saved",
+    );
 
     let uvAttempts = 0;
-    let uvErr: unknown;
-    try {
-      await sync({
+    const uvRes = await run(
+      sync({
         env,
         connect: () => {
           uvAttempts += 1;
-          return Promise.resolve(fakeClient(messages, { uidvalidity: 99 }));
+          return Promise.resolve(Evolu.ok(fakeClient(messages, { uidvalidity: 99 })));
         },
-        retryDelays: [0, 0, 0],
-      });
-    } catch (e: unknown) {
-      uvErr = e;
-    }
-    assertEquals(uvAttempts, 1, "UIDVALIDITY mismatch does not retry");
-    assertEquals(uvErr instanceof SyncError ? uvErr.operation : undefined, "load_state", "load_state op");
+        schedule: Evolu.recurs(3),
+      }),
+    );
+    Evolu.assertErr(uvRes);
+    Evolu.assert(uvAttempts === 1, "UIDVALIDITY mismatch does not retry");
+    Evolu.assert(uvRes.error.type === "StateMismatchError", "state mismatch error");
   });
 });
