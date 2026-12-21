@@ -47,8 +47,16 @@ GATUS_URL="http://127.0.0.1:8085"
 GATUS_TOKEN_FILE="/root/.config/mail/gatus-token"
 """
 
-[bootstrap.files."/root/.config/mail/sync.py"]
-source = "sync.py"
+[bootstrap.files."/root/.config/mail/deno.json"]
+source = "deno.json"
+mode = "0600"
+
+[bootstrap.files."/root/.config/mail/deno.lock"]
+source = "deno.lock"
+mode = "0600"
+
+[bootstrap.files."/root/.config/mail/sync.ts"]
+source = "sync.ts"
 mode = "0700"
 
 [bootstrap.files."/root/.config/mail/run.sh"]

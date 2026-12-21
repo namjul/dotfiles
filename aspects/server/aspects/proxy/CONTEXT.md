@@ -4,7 +4,7 @@ Single-file Node 22 HTTP service behind Caddy. It answers `GET /?url=<encoded>` 
 
 The consumer is the RSS reader at `~/Dropbox/memex/tool.llm.rss.html`, which runs inside the tailnet. The proxy is tailnet-only by design: no public ingress, no Cloudflare, no open proxy on the internet. The previous Deno Deploy app (`proxy.namjul.deno.net`) was suspended and the platform is winding down.
 
-**Platform split:** Caddy on **systemd**; the proxy on **systemd** (`proxy.service`, `ExecStart` via `mise exec node`). Node 22 comes from the server aspect's `[tools]`.
+**Platform split:** Caddy on **systemd**; the proxy on **systemd** (`proxy.service`, `ExecStart` via `mise exec node`). Node 22 comes from the server aspect's `mise.homelab.toml` `[tools]`.
 
 ## Deploy
 

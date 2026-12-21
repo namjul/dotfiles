@@ -4,7 +4,7 @@ HTTPS edge for the Pi. **Not** an aspect with `default` / aspect `mise.toml` on 
 
 | Piece | Git source | On Pi |
 |-------|------------|--------|
-| `caddy` binary | `aspects/server/mise.toml` `[tools]` | mise (bootstrap tools phase) |
+| `caddy` binary | `aspects/server/mise.homelab.toml` `[tools]` | mise (bootstrap tools phase) |
 | `caddy.service` | `aspects/caddy/caddy.service` | `/etc/systemd/system/caddy.service` |
 | `Caddyfile` | `aspects/caddy/Caddyfile` | `/etc/caddy/Caddyfile` |
 | Site snippets | `aspects/<name>/caddyfile` | `/etc/caddy/conf.d/<name>.caddy` |

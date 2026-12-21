@@ -14,26 +14,11 @@ if [ ! -s "${MAIL_PASSWORD_FILE}" ]; then
   exit 1
 fi
 
-/root/.local/bin/mise exec python -- python3 - <<'PY'
-import imaplib
-import os
-
-user = os.environ["MAIL_GMAIL_USER"]
-mailbox = os.environ["MAIL_GMAIL_MAILBOX"]
-with open(os.environ["MAIL_PASSWORD_FILE"], "r", encoding="utf-8") as fh:
-    password = fh.read().strip()
-
-with imaplib.IMAP4_SSL("imap.gmail.com", 993) as client:
-    client.login(user, password)
-    status, mailboxes = client.list()
-    if status != "OK":
-        raise SystemExit(f"IMAP LIST failed: {status}")
-    for entry in mailboxes or []:
-        print(entry.decode("utf-8", errors="replace"))
-    s_status, s_data = client.select(f'"{mailbox}"', readonly=True)
-    print(f"\nSELECT {mailbox}: {s_status} {s_data}")
-    if s_status == "OK":
-        f_status, f_data = client.fetch("1:5", "(UID RFC822.SIZE)")
-        print(f"FETCH 1:5: {f_status} ({len(f_data or [])} entries)")
-PY
+/root/.local/bin/mise exec deno -- deno run \
+  --config=/root/.config/mail/deno.json \
+  --allow-net="${MAIL_IMAP_HOST:-imap.gmail.com}:${MAIL_IMAP_PORT:-993}" \
+  --allow-env \
+  --allow-sys=hostname \
+  --allow-read="/root/.config/mail,${MAIL_PASSWORD_FILE}" \
+  /root/.config/mail/sync.ts --list-folders
 REMOTE

@@ -76,4 +76,11 @@ fi
 mkdir -p "${MAIL_DIR}/cur" "${MAIL_DIR}/new" "${MAIL_DIR}/tmp" "${MAIL_STATE_DIR}"
 
 step="sync"
-MAIL_ERROR_FILE="${err_file}" /root/.local/bin/mise exec python -- python3 /root/.config/mail/sync.py
+MAIL_ERROR_FILE="${err_file}" /root/.local/bin/mise exec deno -- deno run \
+  --config=/root/.config/mail/deno.json \
+  --allow-net="${MAIL_IMAP_HOST:-imap.gmail.com}:${MAIL_IMAP_PORT:-993}" \
+  --allow-env \
+  --allow-sys=hostname \
+  --allow-read="/root/.config/mail,${MAIL_DIR},${MAIL_STATE_DIR},${MAIL_PASSWORD_FILE},${err_file}" \
+  --allow-write="${MAIL_DIR},${MAIL_STATE_DIR},${err_file}" \
+  /root/.config/mail/sync.ts
