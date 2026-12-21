@@ -76,4 +76,4 @@ fi
 mkdir -p "${MAIL_DIR}/cur" "${MAIL_DIR}/new" "${MAIL_DIR}/tmp" "${MAIL_STATE_DIR}"
 
 step="sync"
-MAIL_ERROR_FILE="${err_file}" python3 /root/.config/mail/sync.py
+MAIL_ERROR_FILE="${err_file}" /root/.local/bin/mise exec python -- python3 /root/.config/mail/sync.py

@@ -14,7 +14,7 @@ if [ ! -s "${MAIL_PASSWORD_FILE}" ]; then
   exit 1
 fi
 
-python3 - <<'PY'
+/root/.local/bin/mise exec python -- python3 - <<'PY'
 import imaplib
 import os
 
