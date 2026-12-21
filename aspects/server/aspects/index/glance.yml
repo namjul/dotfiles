@@ -1,0 +1,122 @@
+server:
+  host: 0.0.0.0
+  port: 8080
+
+theme:
+  disable-picker: false
+  presets:
+    default-dark:
+      background-color: 225 14 15
+      primary-color: 200 80 50
+      contrast-multiplier: 1.1
+    default-light:
+      light: true
+      background-color: 220 23 95
+      primary-color: 220 91 54
+      contrast-multiplier: 1.0
+
+pages:
+  - name: Homelab
+    hide-desktop-navigation: true
+    columns:
+      - size: full
+        widgets:
+          - type: bookmarks
+            title: Services
+            groups:
+              - links:
+                  - title: "actualbudget"
+                    url: "https://budget.homelab.xyz/"
+                    same-tab: true
+                  - title: "anki"
+                    url: "https://anki.homelab.xyz/"
+                    same-tab: true
+                  - title: "beszel"
+                    url: "https://beszel.homelab.xyz/"
+                    same-tab: true
+                  - title: "ca"
+                    url: "http://ca.homelab.xyz/"
+                    same-tab: true
+                  - title: "health"
+                    url: "https://health.homelab.xyz/"
+                    same-tab: true
+                  - title: "nogon"
+                    url: "https://nogon.homelab.xyz/"
+                    same-tab: true
+                  - title: "opencloud"
+                    url: "https://opencloud.homelab.xyz/"
+                    same-tab: true
+                  - title: "paseo"
+                    url: "https://paseo.homelab.xyz/"
+                    same-tab: true
+              - links:
+                  - title: "pocketid"
+                    url: "https://auth.homelab.xyz/"
+                    same-tab: true
+                  - title: "proxy"
+                    url: "https://proxy.homelab.xyz/"
+                    same-tab: true
+                  - title: "renovate"
+                    url: "https://renovate.homelab.xyz/"
+                    same-tab: true
+                  - title: "silverbullet"
+                    url: "https://silverbullet.homelab.xyz/"
+                    same-tab: true
+                  - title: "smarthome"
+                    url: "https://smarthome.homelab.xyz/"
+                    same-tab: true
+                  - title: "syncthing"
+                    url: "https://sync.homelab.xyz/"
+                    same-tab: true
+                  - title: "zigbee"
+                    url: "https://zigbee.homelab.xyz/"
+                    same-tab: true
+      - size: small
+        widgets:
+          - type: custom-api
+            title: Health
+            title-url: "https://health.homelab.xyz/"
+            cache: 30s
+            url: "https://health.homelab.xyz/api/v1/endpoints/statuses"
+            template: |
+              {{ if eq .Response.StatusCode 200 }}
+                {{ $endpoints := .JSON.Array "" }}
+                {{ $ok := 0 }}
+                {{ $fail := 0 }}
+                {{ $pending := 0 }}
+                {{ range $endpoints }}
+                  {{ if not (.Exists "results.0") }}
+                    {{ $pending = add $pending 1 }}
+                  {{ else if .Bool "results.@reverse.0.success" }}
+                    {{ $ok = add $ok 1 }}
+                  {{ else }}
+                    {{ $fail = add $fail 1 }}
+                  {{ end }}
+                {{ end }}
+                <div class="flex justify-between items-center margin-bottom-10">
+                  {{ if gt $fail 0 }}
+                    <span class="color-negative size-h4">{{ $fail }} failing</span>
+                  {{ else if gt $pending 0 }}
+                    <span class="color-subdue size-h4">{{ $ok }} / {{ len $endpoints }} ok</span>
+                  {{ else }}
+                    <span class="color-positive size-h4">{{ $ok }} / {{ len $endpoints }} ok</span>
+                  {{ end }}
+                  <span class="color-subdue size-h6">Gatus</span>
+                </div>
+                <ul class="list list-gap-8 collapsible-container" data-collapse-after="8">
+                  {{ range $endpoints }}
+                    <li class="flex justify-between items-center gap-10">
+                      <span class="color-base">{{ .String "name" }}</span>
+                      {{ if not (.Exists "results.0") }}
+                        <span class="color-subdue size-h6">pending</span>
+                      {{ else if .Bool "results.@reverse.0.success" }}
+                        <span class="color-positive size-h6">ok</span>
+                      {{ else }}
+                        <span class="color-negative size-h6">fail</span>
+                      {{ end }}
+                    </li>
+                  {{ end }}
+                </ul>
+              {{ else }}
+                <p class="color-negative">Health unavailable ({{ .Response.Status }})</p>
+              {{ end }}

@@ -3,7 +3,6 @@
 [vars]
 # renovate: datasource=docker depName=docker.io/glanceapp/glance
 GLANCE_VERSION = "v0.8.8"
-WEATHER_LOCATION = "Vienna, Austria"
 
 [bootstrap.directories."/root/.config/index"]
 mode = "0755"
@@ -40,9 +39,8 @@ GLANCE_VERSION={{ vars.GLANCE_VERSION }}
 """
 
 [bootstrap.files."/root/.config/index/config/glance.yml"]
-template = true
+source = "glance.yml"
 mode = "0644"
-content = "{{ exec(command='python3 ' ~ config_root ~ '/render.py --domain ' ~ vars.DNS_DOMAIN ~ ' --location \"' ~ vars.WEATHER_LOCATION ~ '\"') }}\n"
 
 [bootstrap.compose.index]
 project_dir = "/root/.config/index/compose"
