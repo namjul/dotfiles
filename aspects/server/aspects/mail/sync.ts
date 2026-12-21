@@ -52,13 +52,7 @@ export interface ConnectConfig {
 export interface SyncOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly connect?: (config: ConnectConfig) => Promise<ImapClient>;
-  readonly sleep?: (seconds: number) => Promise<void>;
   readonly retryDelays?: ReadonlyArray<number>;
-  readonly deliver?: (
-    maildirPath: string,
-    rawBytes: Uint8Array,
-    mtimeSec: number | undefined,
-  ) => Promise<string>;
 }
 
 export class SyncError extends Error {
@@ -352,15 +346,11 @@ const readConfig = async (
   };
 };
 
-const defaultSleep = (seconds: number): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, seconds * 1000));
-
-const listFolders = async (options?: SyncOptions): Promise<void> => {
-  const env = options?.env ?? Deno.env.toObject();
+const listFolders = async (
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<void> => {
   const cfg = await readConfig(env, false);
-  const connect = options?.connect ?? connectImapFlow;
-
-  const client = await runOp("connect", () => connect(cfg));
+  const client = await runOp("connect", () => connectImapFlow(cfg));
   try {
     for (const folder of await runOp("list", () => client.list())) {
       console.log(folder);
@@ -378,9 +368,7 @@ export const sync = async (options?: SyncOptions): Promise<void> => {
   const env = options?.env ?? Deno.env.toObject();
   const cfg = await readConfig(env, true);
   const connect = options?.connect ?? connectImapFlow;
-  const sleep = options?.sleep ?? defaultSleep;
   const retryDelays = options?.retryDelays ?? DEFAULT_RETRY_DELAYS;
-  const deliver = options?.deliver ?? deliverMaildir;
 
   await Deno.mkdir(`${cfg.maildirPath}/cur`, { recursive: true });
   await Deno.mkdir(`${cfg.maildirPath}/new`, { recursive: true });
@@ -443,7 +431,7 @@ export const sync = async (options?: SyncOptions): Promise<void> => {
             continue;
           }
 
-          await deliver(cfg.maildirPath, payload.rawBytes, payload.mtimeSec);
+          await deliverMaildir(cfg.maildirPath, payload.rawBytes, payload.mtimeSec);
           fetchedCount += 1;
           fetchedBytes += payload.rawBytes.length;
           totalDownloaded += 1;
@@ -485,7 +473,7 @@ export const sync = async (options?: SyncOptions): Promise<void> => {
         console.error(
           `mail: transient error during ${err.message}; reconnecting in ${delay}s (${reconnects}/${retryDelays.length})`,
         );
-        await sleep(delay);
+        await new Promise((resolve) => setTimeout(resolve, delay * 1000));
         continue;
       }
       throw err;
@@ -515,16 +503,13 @@ const recordErrorFile = async (
   await Deno.writeTextFile(errPath, singleLine + "\n").catch(() => {});
 };
 
-export const main = async (
-  args: ReadonlyArray<string> = Deno.args,
-  options?: SyncOptions,
-): Promise<number> => {
-  const env = options?.env ?? Deno.env.toObject();
+const main = async (): Promise<number> => {
+  const env = Deno.env.toObject();
   try {
-    if (args.includes("--list-folders")) {
-      await listFolders(options);
+    if (Deno.args.includes("--list-folders")) {
+      await listFolders(env);
     } else {
-      await sync(options);
+      await sync({ env });
     }
     return 0;
   } catch (err: unknown) {
