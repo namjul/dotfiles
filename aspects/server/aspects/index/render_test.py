@@ -59,6 +59,7 @@ class RenderRepoIntegrationTests(unittest.TestCase):
             self.assertNotIn(excluded, titles)
 
         self.assertIn("auth.homelab.xyz", hosts)
+        self.assertIn("ca.homelab.xyz", hosts)
         self.assertIn("smarthome.homelab.xyz", hosts)
         self.assertIn("zigbee.homelab.xyz", hosts)
         self.assertNotIn("homelab.xyz", hosts)
@@ -81,6 +82,7 @@ class RenderRepoIntegrationTests(unittest.TestCase):
             "type: weather",
             'location: "Vienna, Austria"',
             "https://auth.homelab.xyz/",
+            "http://ca.homelab.xyz/",
             "https://budget.homelab.xyz/",
             "https://health.homelab.xyz/",
             "https://health.homelab.xyz/api/v1/endpoints/statuses",
@@ -103,7 +105,7 @@ class RenderRepoIntegrationTests(unittest.TestCase):
             self.assertEqual(small_widgets[0]["units"], "metric")
             self.assertEqual(small_widgets[0]["hour-format"], "24h")
             urls = [link["url"] for group in full_widgets[0]["groups"] for link in group["links"]]
-            self.assertEqual(len(urls), 14)
+            self.assertEqual(len(urls), 15)
             self.assertNotIn("https://homelab.xyz/", urls)
 
 

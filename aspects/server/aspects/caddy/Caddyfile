@@ -2,4 +2,14 @@
 	admin unix//run/caddy/admin.sock
 }
 
+http://ca.{{ vars.DNS_DOMAIN }} {
+	bind {{ vars.DNS_SERVER_IP }}
+	rewrite * /root.crt
+	header Content-Disposition 'attachment; filename="homelab-caddy-root.crt"'
+	file_server {
+		root {{ vars.XDG_DATA_HOME }}/caddy/pki/authorities/local
+		hide *.key
+	}
+}
+
 import /etc/caddy/conf.d/*.caddy

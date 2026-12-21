@@ -75,7 +75,9 @@ def discover_sites(server_root: Path, domain: str) -> list[SiteLink]:
     # Exclude the index aspect itself so the portal does not link back to itself.
     active_names.discard("index")
 
-    sites: list[SiteLink] = []
+    sites: list[SiteLink] = [
+        SiteLink(title="ca", host=f"ca.{domain}", url=f"http://ca.{domain}/"),
+    ]
     for name in sorted(active_names):
         hosts = [h for h in parse_caddyfile_hosts(aspects_dir / name / "caddyfile", domain) if h != domain]
         for host in sorted(hosts):

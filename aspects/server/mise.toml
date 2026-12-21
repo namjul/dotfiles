@@ -84,6 +84,7 @@ source = "aspects/caddy/caddy.service"
 
 [bootstrap.files."/etc/caddy/Caddyfile"]
 source = "aspects/caddy/Caddyfile"
+template = true
 
 [bootstrap.directories."/etc/caddy/conf.d"]
 mode = "0755"

@@ -29,3 +29,5 @@ Caddy persists the local CA under **`$XDG_DATA_HOME/caddy/pki/authorities/local/
 mise run caddy:root-ca
 mise run caddy:root-ca --trust
 ```
+
+For devices without SSH (phones, tablets, browsers), Caddy also serves `root.crt` over plain HTTP at `http://ca.homelab.xyz`.

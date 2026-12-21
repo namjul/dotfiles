@@ -3,6 +3,7 @@
 
 	hosts {
 		{{ vars.DNS_SERVER_IP }} {{ vars.DNS_DOMAIN }}
+		{{ vars.DNS_SERVER_IP }} ca.{{ vars.DNS_DOMAIN }}
 		{{ vars.DNS_SERVER_IP }} anki.{{ vars.DNS_DOMAIN }}
 		{{ vars.DNS_SERVER_IP }} budget.{{ vars.DNS_DOMAIN }}
 		{{ vars.DNS_SERVER_IP }} proxy.{{ vars.DNS_DOMAIN }}
