@@ -19,6 +19,9 @@ template = true
 [bootstrap.directories."/root/.config/coredns/compose"]
 mode = "0755"
 
+[bootstrap.directories."/root/.config/coredns/conf.d"]
+mode = "0755"
+
 [bootstrap.files."/root/.config/coredns/compose.env"]
 template = true
 mode = "0640"

@@ -3,3 +3,14 @@ paseo.{{ vars.DNS_DOMAIN }} {
 	tls internal
 	reverse_proxy 127.0.0.1:6767
 }
+
+*.paseo.{{ vars.DNS_DOMAIN }} {
+	bind {{ vars.DNS_SERVER_IP }}
+	tls internal
+
+	@port header_regexp port Host ^([1-9][0-9]{3,4})\.
+	handle @port {
+		reverse_proxy {{ vars.DNS_SERVER_IP }}:{re.port.1}
+	}
+	respond 404
+}

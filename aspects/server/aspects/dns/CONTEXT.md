@@ -51,6 +51,8 @@ whole `$XDG_CONFIG_HOME/coredns` directory so atomically replaced files remain
 visible inside the running container; a container restart is not required for
 DNS record changes.
 
+Aspects can also drop extra CoreDNS server-block snippets (such as `template` rules) into `$XDG_CONFIG_HOME/coredns/conf.d/*.conf`, which `Corefile` imports and `reload` tracks automatically.
+
 ## Verify
 
 ```bash

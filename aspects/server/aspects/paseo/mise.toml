@@ -7,6 +7,11 @@ PASEO_VERSION = "latest"
 source = "caddyfile"
 template = true
 
+[bootstrap.files."/root/.config/coredns/conf.d/paseo.conf"]
+source = "dns.conf"
+template = true
+mode = "0644"
+
 [bootstrap.files."/root/.config/health/config/paseo.yaml"]
 source = "health.yaml"
 template = true
@@ -37,6 +42,29 @@ mode = "2770"
 
 [bootstrap.files."/root/.local/share/paseo/.config/mise/config.toml"]
 source = "mise-config.toml"
+group = "homelab"
+mode = "0640"
+
+[bootstrap.directories."/root/.local/share/paseo/.config/paseo"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.directories."/root/.local/share/paseo/.config/paseo/plugins"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.directories."/root/.local/share/paseo/.config/paseo/plugins/homelab-https"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.files."/root/.local/share/paseo/.config/paseo/plugins/homelab-https/paseo-plugin.json"]
+source = "plugins/homelab-https/paseo-plugin.json"
+group = "homelab"
+mode = "0640"
+
+[bootstrap.files."/root/.local/share/paseo/.config/paseo/plugins/homelab-https/index.server.ts"]
+source = "plugins/homelab-https/index.server.ts"
+template = true
 group = "homelab"
 mode = "0640"
 

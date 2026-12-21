@@ -21,6 +21,8 @@
 		fallthrough
 	}
 
+	import /etc/coredns/conf.d/*.conf
+
 	forward . 1.1.1.1 1.0.0.1
 	cache 30
 	reload
