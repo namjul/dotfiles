@@ -8,14 +8,6 @@ XDG_DATA_HOME = "/root/.local/share"
 XDG_STATE_HOME = "/root/.local/state"
 XDG_CACHE_HOME = "/root/.cache"
 
-[tools]
-caddy = "2.11"
-deno = "2.8.0"
-ghq = "latest"
-python = "3.11"
-node = "22"
-"npm:zx" = "latest"
-
 [bootstrap.remote]
 source = "."
 install_mise = true
@@ -71,6 +63,13 @@ template = true
 
 [bootstrap.files."/root/.inputrc"]
 source = "bootstrap/root/.inputrc"
+
+[bootstrap.directories."/root/.config/mise/conf.d"]
+mode = "0755"
+
+[bootstrap.files."/root/.config/mise/conf.d/server.toml"]
+source = "mise.homelab.toml"
+mode = "0644"
 
 [bootstrap.directories."/root/.ssh"]
 mode = "0700"
