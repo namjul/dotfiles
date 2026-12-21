@@ -4,7 +4,10 @@ local vi = vim.v.progname == 'vi'
 vim.g.mapleader = ' '
 vim.g.maplocalleader = ','
 vim.g.netrw_banner = 0
-vim.g.python3_host_prog = vim.fn.exepath('python3')
+local nvim_python = vim.fn.stdpath('data') .. '/venv/bin/python'
+vim.g.python3_host_prog = vim.fn.executable(nvim_python) == 1
+  and nvim_python
+  or vim.fn.exepath('python3')
 
 -- General ===
 vim.opt.backup = false -- Don't make backups before writing

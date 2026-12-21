@@ -83,8 +83,17 @@ if (!(await extractedMatchesPin())) {
   }
 }
 
-// Python host for :python3 / provider-python
-await command("python3", ["-m", "pip", "install", "pynvim", "pillow"]);
+// Dedicated Python host venv for :python3 / provider-python
+const venvDir = path.home.join(".local/share/nvim/venv").toString();
+const venvPython = `${venvDir}/bin/python`;
+const venvWorks =
+  fs.existsSync(venvPython) && (await command(venvPython, ["--version"])).ok;
+if (!venvWorks) {
+  assert.result(await command("python3", ["-m", "venv", "--clear", venvDir]));
+}
+assert.result(
+  await command(venvPython, ["-m", "pip", "install", "--upgrade", "pynvim", "pillow"]),
+);
 
 // index help tags so :help writing-session (and any future doc/ files) work
 await command("nvim", ["--headless", "-c", "helptags ~/.config/nvim/doc", "-c", "quit"]);
