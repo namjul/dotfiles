@@ -23,7 +23,12 @@
       "IN_SANDBOX": "1",
       "NPM_CONFIG_CACHE": "$HOME/.cache/npm",
       "AGENT_BROWSER_ARGS": "--no-sandbox",
-      "AGENT_BROWSER_SOCKET_DIR": "$HOME/.cache/agent-browser"
+      "AGENT_BROWSER_SOCKET_DIR": "$HOME/.cache/agent-browser",
+      "GLAB_CHECK_UPDATE": "false",
+      "GLAB_SHOW_WHATS_NEW": "false",
+      "GLAB_NOTIFY_SKILL_UPDATES": "false",
+      "GLAB_NO_MINDER_PROMPT": "true",
+      "GLAB_SEND_TELEMETRY": "false"
     }
   },
   "filesystem": {
