@@ -10,10 +10,27 @@ import os
 import re
 import sys
 import time
+import traceback
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 WINDOW_SIZE = 10_000
 PROGRESS_EVERY = 50
+RETRY_BACKOFF_SECONDS: tuple[float, ...] = (2, 5, 15)
+TRANSIENT_ERRORS = (imaplib.IMAP4.abort, OSError)
+
+
+class SyncOperationError(RuntimeError):
+    """Expected IMAP, transport, or state error tagged with the failing operation."""
+
+    def __init__(self, operation: str, cause: Exception) -> None:
+        self.operation = operation
+        self.cause = cause
+        super().__init__(f"{operation}: {type(cause).__name__}: {cause}")
+
+
+class TransientIMAPError(SyncOperationError):
+    """Retryable transport or server-abort error during an IMAP call."""
 
 
 def quote_mailbox(name: str) -> str:
@@ -104,7 +121,73 @@ def deliver_maildir(mdir: mailbox.Maildir, maildir_path: Path, raw_bytes: bytes,
     return key
 
 
-def sync() -> None:
+def _default_client_factory(host: str, port: int, timeout: int) -> imaplib.IMAP4:
+    return imaplib.IMAP4_SSL(host, port, timeout=timeout)
+
+
+def close_quietly(client: imaplib.IMAP4 | None) -> None:
+    """Close an IMAP client without letting logout errors mask an earlier failure."""
+    if client is None:
+        return
+    try:
+        if getattr(client, "state", None) != "LOGOUT":
+            client.logout()
+    except (imaplib.IMAP4.error, OSError):
+        shutdown = getattr(client, "shutdown", None)
+        if shutdown is not None:
+            try:
+                shutdown()
+            except OSError:
+                pass
+
+
+def open_mailbox(
+    client_factory: Callable[[str, int, int], imaplib.IMAP4],
+    host: str,
+    port: int,
+    timeout: int,
+    user: str,
+    password: str,
+    mailbox_name: str,
+    quoted: str,
+) -> tuple[imaplib.IMAP4, int, int, int]:
+    op = "connect"
+    client: imaplib.IMAP4 | None = None
+    try:
+        client = client_factory(host, port, timeout)
+
+        op = "login"
+        client.login(user, password)
+
+        op = "status"
+        st_code, st_data = client.status(quoted, "(UIDVALIDITY UIDNEXT MESSAGES)")
+        if st_code != "OK" or not st_data:
+            raise RuntimeError(f"IMAP STATUS failed: {st_code} {st_data}")
+        uidvalidity, uidnext, server_messages = parse_status_response(st_data)
+
+        op = "examine"
+        sel_code, sel_data = client.select(quoted, readonly=True)
+        if sel_code != "OK":
+            raise RuntimeError(f"IMAP EXAMINE failed for {mailbox_name!r}: {sel_code} {sel_data}")
+
+        return client, uidvalidity, uidnext, server_messages
+    except TRANSIENT_ERRORS as exc:
+        close_quietly(client)
+        raise TransientIMAPError(op, exc) from exc
+    except (imaplib.IMAP4.error, RuntimeError) as exc:
+        close_quietly(client)
+        raise SyncOperationError(op, exc) from exc
+    except BaseException:
+        close_quietly(client)
+        raise
+
+
+def sync(
+    *,
+    client_factory: Callable[[str, int, int], imaplib.IMAP4] = _default_client_factory,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    retry_delays: Sequence[float] = RETRY_BACKOFF_SECONDS,
+) -> None:
     host = os.environ.get("MAIL_IMAP_HOST", "imap.gmail.com")
     port = int(os.environ.get("MAIL_IMAP_PORT", "993"))
     timeout = int(os.environ.get("MAIL_IMAP_TIMEOUT", "60"))
@@ -122,105 +205,189 @@ def sync() -> None:
     mdir = mailbox.Maildir(str(maildir_path), create=True)
     quoted = quote_mailbox(mailbox_name)
 
-    with imaplib.IMAP4_SSL(host, port, timeout=timeout) as client:
-        client.login(user, password)
+    fetched_count = 0
+    fetched_bytes = 0
+    hit_cap = False
+    reconnects = 0
+    connected_once = False
+    last_uid = 0
+    total_downloaded = 0
+    max_uid = 0
 
-        st_code, st_data = client.status(quoted, "(UIDVALIDITY UIDNEXT MESSAGES)")
-        if st_code != "OK" or not st_data:
-            raise RuntimeError(f"IMAP STATUS failed: {st_code} {st_data}")
-        uidvalidity, uidnext, server_messages = parse_status_response(st_data)
+    while True:
+        client: imaplib.IMAP4 | None = None
+        try:
+            client, uidvalidity, uidnext, server_messages = open_mailbox(
+                client_factory, host, port, timeout, user, password, mailbox_name, quoted
+            )
 
-        sel_code, sel_data = client.select(quoted, readonly=True)
-        if sel_code != "OK":
-            raise RuntimeError(f"IMAP EXAMINE failed for {mailbox_name!r}: {sel_code} {sel_data}")
+            try:
+                state = load_state(state_file, mailbox_name, uidvalidity)
+            except RuntimeError as exc:
+                raise SyncOperationError("load_state", exc) from exc
 
-        state = load_state(state_file, mailbox_name, uidvalidity)
-        last_uid = int(state["last_uid"])
-        total_downloaded = int(state["messages_downloaded"])
-        max_uid = max(0, uidnext - 1)
+            last_uid = int(state["last_uid"])
+            total_downloaded = int(state["messages_downloaded"])
+            max_uid = max(0, uidnext - 1)
 
-        print(
-            f"mail: connected mailbox={mailbox_name!r} server_messages={server_messages} "
-            f"uidvalidity={uidvalidity} last_uid={last_uid} max_uid={max_uid}",
-            flush=True,
-        )
+            if not connected_once:
+                print(
+                    f"mail: connected mailbox={mailbox_name!r} server_messages={server_messages} "
+                    f"uidvalidity={uidvalidity} last_uid={last_uid} max_uid={max_uid}",
+                    flush=True,
+                )
+                connected_once = True
+            else:
+                print(
+                    f"mail: reconnected attempt={reconnects} last_uid={last_uid}/{max_uid} "
+                    f"fetched={fetched_count}",
+                    flush=True,
+                )
 
-        if last_uid >= max_uid:
-            print(f"mail: up to date (total_downloaded={total_downloaded})", flush=True)
-            return
+            if last_uid >= max_uid:
+                if fetched_count == 0:
+                    print(f"mail: up to date (total_downloaded={total_downloaded})", flush=True)
+                    return
+                break
 
-        fetched_count = 0
-        fetched_bytes = 0
-        hit_cap = False
-        cursor = last_uid + 1
+            cursor = last_uid + 1
 
-        while cursor <= max_uid and not hit_cap:
-            window_end = min(cursor + WINDOW_SIZE - 1, max_uid)
-            s_code, s_data = client.uid("SEARCH", None, f"UID {cursor}:{window_end}")
-            if s_code != "OK":
-                raise RuntimeError(f"IMAP UID SEARCH {cursor}:{window_end} failed: {s_code} {s_data}")
+            while cursor <= max_uid and not hit_cap:
+                window_end = min(cursor + WINDOW_SIZE - 1, max_uid)
+                search_op = f"search {cursor}:{window_end}"
+                try:
+                    s_code, s_data = client.uid("SEARCH", None, f"UID {cursor}:{window_end}")
+                except TRANSIENT_ERRORS as exc:
+                    raise TransientIMAPError(search_op, exc) from exc
+                except imaplib.IMAP4.error as exc:
+                    raise SyncOperationError(search_op, exc) from exc
 
-            uids = parse_uid_search(s_data, cursor, window_end)
-            if not uids:
-                last_uid = window_end
-                state["last_uid"] = last_uid
-                save_state(state_file, state)
-                cursor = window_end + 1
-                continue
-
-            for uid in uids:
-                f_code, f_data = client.uid("FETCH", str(uid), "(INTERNALDATE BODY.PEEK[])")
-                if f_code != "OK":
-                    raise RuntimeError(f"IMAP UID FETCH {uid} failed: {f_code}")
-
-                raw_bytes, mtime = extract_fetch_payload(f_data or [])
-                if raw_bytes is None:
-                    print(f"mail: uid={uid} vanished before fetch; skipping", flush=True)
-                    last_uid = uid
-                    state["last_uid"] = last_uid
-                    save_state(state_file, state)
-                    continue
-
-                deliver_maildir(mdir, maildir_path, raw_bytes, mtime)
-                fetched_count += 1
-                fetched_bytes += len(raw_bytes)
-                total_downloaded += 1
-                last_uid = uid
-                state["last_uid"] = last_uid
-                state["messages_downloaded"] = total_downloaded
-                save_state(state_file, state)
-
-                if fetched_count % PROGRESS_EVERY == 0:
-                    mb = fetched_bytes / (1024 * 1024)
-                    print(
-                        f"mail: progress fetched={fetched_count} ({mb:.1f} MiB) "
-                        f"total={total_downloaded} last_uid={last_uid}/{max_uid}",
-                        flush=True,
+                if s_code != "OK":
+                    raise SyncOperationError(
+                        search_op,
+                        RuntimeError(f"IMAP UID SEARCH {cursor}:{window_end} failed: {s_code} {s_data}"),
                     )
 
-                if fetched_count >= max_messages or fetched_bytes >= max_bytes:
-                    hit_cap = True
-                    break
+                uids = parse_uid_search(s_data, cursor, window_end)
+                if not uids:
+                    last_uid = window_end
+                    state["last_uid"] = last_uid
+                    save_state(state_file, state)
+                    cursor = window_end + 1
+                    continue
 
-            if not hit_cap:
-                last_uid = max(last_uid, window_end)
-                state["last_uid"] = last_uid
-                save_state(state_file, state)
-                cursor = window_end + 1
+                for uid in uids:
+                    fetch_op = f"fetch uid={uid}"
+                    try:
+                        f_code, f_data = client.uid("FETCH", str(uid), "(INTERNALDATE BODY.PEEK[])")
+                    except TRANSIENT_ERRORS as exc:
+                        raise TransientIMAPError(fetch_op, exc) from exc
+                    except imaplib.IMAP4.error as exc:
+                        raise SyncOperationError(fetch_op, exc) from exc
 
-        mb = fetched_bytes / (1024 * 1024)
-        pct = (last_uid / max_uid * 100.0) if max_uid > 0 else 100.0
-        reason = "session cap reached" if hit_cap else "caught up"
-        print(
-            f"mail: done ({reason}) fetched={fetched_count} ({mb:.2f} MiB) "
-            f"total={total_downloaded} last_uid={last_uid}/{max_uid} ({pct:.1f}%)",
-            flush=True,
-        )
+                    if f_code != "OK":
+                        raise SyncOperationError(
+                            fetch_op,
+                            RuntimeError(f"IMAP UID FETCH {uid} failed: {f_code}"),
+                        )
+
+                    raw_bytes, mtime = extract_fetch_payload(f_data or [])
+                    if raw_bytes is None:
+                        print(f"mail: uid={uid} vanished before fetch; skipping", flush=True)
+                        last_uid = uid
+                        state["last_uid"] = last_uid
+                        save_state(state_file, state)
+                        continue
+
+                    deliver_maildir(mdir, maildir_path, raw_bytes, mtime)
+                    fetched_count += 1
+                    fetched_bytes += len(raw_bytes)
+                    total_downloaded += 1
+                    last_uid = uid
+                    state["last_uid"] = last_uid
+                    state["messages_downloaded"] = total_downloaded
+                    save_state(state_file, state)
+
+                    if fetched_count % PROGRESS_EVERY == 0:
+                        mb = fetched_bytes / (1024 * 1024)
+                        print(
+                            f"mail: progress fetched={fetched_count} ({mb:.1f} MiB) "
+                            f"total={total_downloaded} last_uid={last_uid}/{max_uid}",
+                            flush=True,
+                        )
+
+                    if fetched_count >= max_messages or fetched_bytes >= max_bytes:
+                        hit_cap = True
+                        break
+
+                if not hit_cap:
+                    last_uid = max(last_uid, window_end)
+                    state["last_uid"] = last_uid
+                    save_state(state_file, state)
+                    cursor = window_end + 1
+
+            break
+        except TransientIMAPError as exc:
+            close_quietly(client)
+            client = None
+            if reconnects >= len(retry_delays):
+                raise
+            delay = retry_delays[reconnects]
+            reconnects += 1
+            print(
+                f"mail: transient error during {exc.operation} "
+                f"({type(exc.cause).__name__}: {exc.cause}); "
+                f"reconnecting in {delay}s ({reconnects}/{len(retry_delays)})",
+                file=sys.stderr,
+                flush=True,
+            )
+            sleep_fn(delay)
+        finally:
+            close_quietly(client)
+
+    mb = fetched_bytes / (1024 * 1024)
+    pct = (last_uid / max_uid * 100.0) if max_uid > 0 else 100.0
+    reason = "session cap reached" if hit_cap else "caught up"
+    reconnect_suffix = f" reconnects={reconnects}" if reconnects > 0 else ""
+    print(
+        f"mail: done ({reason}) fetched={fetched_count} ({mb:.2f} MiB) "
+        f"total={total_downloaded} last_uid={last_uid}/{max_uid} ({pct:.1f}%){reconnect_suffix}",
+        flush=True,
+    )
+
+
+def _record_error_file(message: str) -> None:
+    err_path = os.environ.get("MAIL_ERROR_FILE")
+    if not err_path:
+        return
+    single_line = " ".join(message.splitlines()).strip()
+    try:
+        Path(err_path).write_text(single_line + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def main(
+    *,
+    client_factory: Callable[[str, int, int], imaplib.IMAP4] = _default_client_factory,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    retry_delays: Sequence[float] = RETRY_BACKOFF_SECONDS,
+) -> int:
+    try:
+        sync(client_factory=client_factory, sleep_fn=sleep_fn, retry_delays=retry_delays)
+        return 0
+    except SyncOperationError as exc:
+        msg = str(exc)
+        _record_error_file(msg)
+        print(f"mail: error: {msg}", file=sys.stderr, flush=True)
+        return 1
+    except Exception as exc:
+        msg = f"unexpected {type(exc).__name__}: {exc}"
+        _record_error_file(msg)
+        print(f"mail: error: {msg}", file=sys.stderr, flush=True)
+        traceback.print_exc(file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
-    try:
-        sync()
-    except Exception as exc:
-        print(f"mail: error: {exc}", file=sys.stderr, flush=True)
-        raise SystemExit(1)
+    raise SystemExit(main())

@@ -18,6 +18,7 @@ fi
 
 start_s="$(date +%s)"
 step="init"
+err_file="$(mktemp)"
 
 report_gatus() {
   local success="$1"
@@ -50,8 +51,16 @@ report_gatus() {
 
 on_exit() {
   local rc=$?
+  local err_detail=""
+  if [[ -n "${err_file:-}" && -s "${err_file}" ]]; then
+    IFS= read -r err_detail < "${err_file}" || true
+    err_detail="${err_detail:0:240}"
+  fi
+  rm -f "${err_file:-}"
   if [[ "${rc}" -eq 0 ]]; then
     report_gatus "true"
+  elif [[ -n "${err_detail}" ]]; then
+    report_gatus "false" "${err_detail} (exit ${rc})"
   else
     report_gatus "false" "failed during ${step} (exit ${rc})"
   fi
@@ -67,4 +76,4 @@ fi
 mkdir -p "${MAIL_DIR}/cur" "${MAIL_DIR}/new" "${MAIL_DIR}/tmp" "${MAIL_STATE_DIR}"
 
 step="sync"
-python3 /root/.config/mail/sync.py
+MAIL_ERROR_FILE="${err_file}" python3 /root/.config/mail/sync.py
