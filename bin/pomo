@@ -15,7 +15,11 @@ sound="$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/pomo.ogg"
 
 while true; do
     date '+%H:%M' && sleep "${sec:?}" && {
-        notify-send -u critical -t 0 -a pomo "${msg:?}"
         pw-play --media-role=Notification "$sound" 2>/dev/null &
+        action=$(notify-send -u critical -t 0 -a pomo \
+            -A "continue=Continue" \
+            -A "abort=Abort" \
+            "${msg:?}") || exit 0
+        [[ "$action" == "continue" ]] || exit 0
     }
 done
