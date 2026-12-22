@@ -429,6 +429,8 @@ binds {
     Mod+Ctrl+Q hotkey-overlay-title="Calculator: omacalc" { spawn-sh "omacalc"; }
     Mod+Z hotkey-overlay-title="Do not disturb" { spawn "do-not-disturb"; }
     Mod+G hotkey-overlay-title="Writing tool" { spawn "writing-tool"; }
+    Mod+Shift+N hotkey-overlay-title="Notification: default action" { spawn "makoctl" "invoke"; }
+    Mod+Alt+N hotkey-overlay-title="Notification: dismiss" { spawn "makoctl" "dismiss"; }
 
     // ── Column width & edges ───────────────────────────────────────
     Mod+Home { focus-column-first; }
