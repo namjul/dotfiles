@@ -17,9 +17,9 @@ while true; do
     date '+%H:%M' && sleep "${sec:?}" && {
         pw-play --media-role=Notification "$sound" 2>/dev/null &
         action=$(notify-send -u critical -t 0 -a pomo \
-            -A "continue=Continue" \
+            -A "default=Continue" \
             -A "abort=Abort" \
             "${msg:?}") || exit 0
-        [[ "$action" == "continue" ]] || exit 0
+        [[ "$action" == "default" ]] || exit 0
     }
 done
