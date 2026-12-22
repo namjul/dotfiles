@@ -215,14 +215,21 @@ nmap_leader('3', '<Cmd>!chmod +x %<CR>', 'Make current file executable')
 nmap_leader('q', '<Cmd>quit<CR>', 'Quites the current window and vim if its the last')
 nmap_leader('x', '<Cmd>exit<CR>', 'like ":wq"')
 nmap_leader('y', '"+y', 'Yank into clipboard')
+local function copy_path(file)
+  vim.fn.setreg('+', file)
+  print(file)
+end
 nmap_leader(
   'p',
+  function() copy_path(vim.fn.expand('%')) end,
+  'Copy the path of the current file to clipboard (mnemonic: path; useful when you have a lot of splits and the status line gets truncated).'
+)
+nmap_leader(
+  'P',
   function()
-    local file = vim.fn.join({ vim.fn.expand('%'), vim.fn.line('.'), vim.fn.col('.') }, ':')
-    vim.cmd('let @+="' .. file .. '"')
-    print(file)
+    copy_path(vim.fn.join({ vim.fn.expand('%'), vim.fn.line('.'), vim.fn.col('.') }, ':'))
   end,
-  'Show the path of the current file and add it to clipboard (mnemonic: path; useful when you have a lot of splits and the status line gets truncated).'
+  'Copy the path of the current file with line and column to clipboard.'
 )
 nmap_leader('R', function()
   -- Unload the lua namespace so that the next time require('config.X') is called
