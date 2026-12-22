@@ -18,6 +18,7 @@ Execute the plan from the conversation. If no plan is clear, ask what to build.
 - Load relevant skills
 - Review the plan from the conversation
 - Ask if anything important is unclear
+- If an artifact the plan depends on cannot be read (network, auth, permissions), stop and report it. Inferring its contents is not a substitute.
 - Before concluding a pattern or file is missing, confirm the checkout is current (`git fetch`, fast-forward if behind upstream; if offline or sandboxed, check local `git status` and continue). A search miss on a stale checkout is a false negative.
 - Do not skip this. Better to ask now than build the wrong thing.
 
