@@ -10,7 +10,12 @@ args="$*"
 min=${arg1:?Example: pomo 15 Take a break}
 sec=$((min * 60))
 msg="${args:?Example: pomo 15 Take a break}"
+# pomo.ogg: tonal-on (1.0s-1.5s) from https://github.com/joshwcomeau/button-sounds (MIT)
+sound="$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/pomo.ogg"
 
 while true; do
-    date '+%H:%M' && sleep "${sec:?}" && notify-send -u critical -t 0 -a pomo "${msg:?}"
+    date '+%H:%M' && sleep "${sec:?}" && {
+        notify-send -u critical -t 0 -a pomo "${msg:?}"
+        pw-play --media-role=Notification "$sound" 2>/dev/null &
+    }
 done
