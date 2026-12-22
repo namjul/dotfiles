@@ -57,6 +57,7 @@ glab issue list --all              # all issues
 glab issue list --label "bug"      # filter by label
 glab issue view 42                 # view issue #42
 glab issue view 42 --web          # open in browser
+glab issue list --output json --jq '.[] | select(.iid==42)'   # one issue, no TUI
 ```
 
 ### Update
@@ -273,6 +274,8 @@ glab api projects/:id/issues/:iid/notes --field body=@/tmp/comment.md
 | `glab ci view` in agent context | Interactive terminal UI that blocks; use `glab ci status` or `glab ci get` |
 | `glab ci retry` with pipeline ID | Takes a job ID only; to retry a pipeline use `glab api projects/:id/pipelines/<id>/retry -X POST` |
 | `glab mr create --push` fails with `Could not read from remote repository` | `--push` uses `origin`. With no SSH agent (`SSH_AUTH_SOCK` unset), push over HTTPS with `GITLAB_ACCESS_TOKEN`, then run `glab mr create` without `--push`. |
+| `glab issue list -A @me` | `-A` is `--all`; assignee is `-a`, so `-a @me` |
+| `glab issue view <iid>` in agent context | Interactive; use `glab issue list --output json --jq '.[] \| select(.iid==N)'` |
 | `git ls-remote` to check if a branch exists | May route through SSH. Use `glab api "projects/<id>/repository/branches/<branch>"`. |
 | Using `--state` on `mr list` | No such flag; use `--all`, `--merged`, or `--closed` |
 | Issue threaded replies | `glab issue note` is root-level only; use `glab api .../discussions/<id>/notes` for threaded replies |
@@ -285,3 +288,4 @@ glab api projects/:id/issues/:iid/notes --field body=@/tmp/comment.md
 | `HTTP 401` | Regenerate personal access token in GitLab → Settings → Access Tokens; ensure `api` scope |
 | `HTTP 404` | Verify project path and issue or merge request internal ID; check project visibility |
 | `failed to find repo remote` | Set `--repo GROUP/PROJECT` explicitly or run from inside a clone |
+| Any command hangs with no output | The instance host is unreachable. Check connectivity once, then stop and report. Never retry with longer timeouts or switch transports to work around it. |
