@@ -2,13 +2,14 @@ import * as Evolu from "@evolu/common";
 import { machineFromJSON } from "xstate";
 import {
   applySnapshot,
+  collectNewNotices,
   computeControlDisplay,
   computeToggleNext,
   formatCouplingBadge,
   formatHeaderStatus,
   type InitialPayload,
+  selectEnumControlKind,
   summarizeTransitions,
-  transitionSelect,
   transitionSlider,
 } from "./client.tsx";
 import {
@@ -462,13 +463,14 @@ Deno.test("Engine codecs, Z2M discovery, coupling suggestions, 24h trajectory, r
     assertEquals((await app.request("/tailwind.js")).status, 200, "serves vendored Tailwind browser script");
     assertEquals((await app.request("/alpine.js")).status, 404, "no longer serves Alpine script");
     const clientJsRes = await app.request("/client.js");
-    assertEquals(clientJsRes.status, 200, "serves bundled hono/jsx/dom client script");
+    assertEquals(clientJsRes.status, 200, "serves bundled Ark UI client script");
     assert(
       clientJsRes.headers.get("content-type")?.includes("text/javascript") === true,
       "serves client.js with JavaScript content-type",
     );
     const clientJsBody = await clientJsRes.text();
     assert(clientJsBody.length > 1000 && clientJsBody.includes("/api/events"), "client.js contains bundled UI app");
+    assert(!clientJsBody.includes("process.env"), "client.js bundle contains no Node process.env references");
 
     const apiRes = await app.request("/api/machines");
     assertEquals(apiRes.status, 200, "GET /api/machines returns 200");
@@ -835,16 +837,44 @@ Deno.test("Client controller enforces monotonic snapshots, control display, slid
     "cancel from dragging returns to idle",
   );
 
-  // Select FSM: idle -> dirty -> reset -> idle, edit back to current returns idle
-  let sel = transitionSelect({ phase: "idle" }, { type: "edit", value: "warm", current: "cool" });
-  assertEquals(sel, { phase: "dirty", draft: "warm" }, "select enters dirty when draft differs");
-  sel = transitionSelect(sel, { type: "edit", value: "cool", current: "cool" });
-  assertEquals(sel, { phase: "idle" }, "select returns to idle when edited back to current");
-  sel = transitionSelect({ phase: "idle" }, { type: "edit", value: "warm", current: "cool" });
-  sel = transitionSelect(sel, { type: "commit", value: "warm" });
-  assertEquals(sel, { phase: "submitting", draft: "warm" }, "select enters submitting on commit");
-  sel = transitionSelect(sel, { type: "settled" });
-  assertEquals(sel, { phase: "idle" }, "select returns to idle when settled");
+  // Enum control kind: <= 5 options use SegmentGroup, > 5 use Select
+  assertEquals(selectEnumControlKind(["blink", "breathe", "okay"]), "segment", "short enum uses SegmentGroup");
+  assertEquals(selectEnumControlKind(["a", "b", "c", "d", "e"]), "segment", "5 values use SegmentGroup");
+  assertEquals(selectEnumControlKind(["a", "b", "c", "d", "e", "f"]), "select", "6+ values use Select");
+  assertEquals(selectEnumControlKind([]), "select", "empty enum falls back to Select");
+
+  // Toast notice diffing: emits once per new coupling error or broker state change, never duplicates
+  const erroredMachine: MachineView = {
+    ...toggleMachine,
+    sync: {
+      state: "reverted",
+      pending: undefined,
+      error: {
+        code: "UNSUPPORTED_ATTRIBUTE",
+        summary: "Attribute not supported by firmware",
+        hint: "Check OTA updates",
+        attempted: "ON",
+        confirmed: "OFF",
+        facts: ["tried state=ON"],
+        raw: "ZCL error",
+      },
+    },
+  };
+  const snapWithErr: LiveStateSnapshot = { ...baseSnap, seq: 6, couplings: [erroredMachine] };
+  const firstNotices = collectNewNotices(baseSnap, snapWithErr);
+  assertEquals(firstNotices.length, 1, "emits toast notice on new coupling error");
+  assertEquals(firstNotices[0]?.type, "error", "coupling error toast has error type");
+  assertEquals(
+    collectNewNotices(snapWithErr, { ...snapWithErr, seq: 7 }).length,
+    0,
+    "does not duplicate toast on subsequent SSE ticks with same error",
+  );
+  const disconnectedNotices = collectNewNotices(
+    baseSnap,
+    { ...baseSnap, seq: 6, brokerState: "disconnected", brokerConnected: false },
+  );
+  assertEquals(disconnectedNotices.length, 1, "emits toast notice on broker disconnect");
+  assertEquals(disconnectedNotices[0]?.title, "MQTT broker disconnected", "broker disconnect toast title");
 
   assertEquals(
     summarizeTransitions(toggleMachine.definition.states!.ready!),

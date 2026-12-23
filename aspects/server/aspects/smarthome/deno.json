@@ -1,18 +1,24 @@
 {
   "unstable": ["bundle"],
   "imports": {
+    "@ark-ui/react": "npm:@ark-ui/react@5.40.3",
     "@evolu/common": "npm:@evolu/common@8.30.0",
     "@marcbachmann/cel-js": "npm:@marcbachmann/cel-js@8.0.0",
     "@std/yaml": "jsr:@std/yaml@1.2.0",
     "@tailwindcss/browser": "npm:@tailwindcss/browser@4.3.5",
+    "@types/react": "npm:@types/react@19.3.4",
+    "@types/react-dom": "npm:@types/react-dom@19.3.0",
     "hono": "npm:hono@4.13.27",
     "mqtt": "npm:mqtt@5.17.0",
+    "react": "npm:react@19.3.1",
+    "react-dom": "npm:react-dom@19.3.1",
     "suncalc": "npm:suncalc@2.1.4",
     "xstate": "npm:xstate@6.0.0-beta.13"
   },
   "compilerOptions": {
     "jsx": "react-jsx",
-    "jsxImportSource": "hono/jsx/dom",
+    "jsxImportSource": "react",
+    "jsxImportSourceTypes": "@types/react",
     "lib": ["deno.window", "deno.unstable", "dom", "dom.iterable"],
     "strict": true,
     "noUncheckedIndexedAccess": true,
