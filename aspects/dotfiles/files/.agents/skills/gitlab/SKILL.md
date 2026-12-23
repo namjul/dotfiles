@@ -110,6 +110,8 @@ glab api "projects/<urlencoded-project>/repository/branches/<urlencoded-branch>"
 # 404 Branch Not Found → push first; otherwise create directly.
 ```
 
+`git fetch` fails with `Please make sure you have the correct access rights` when `~/.ssh` is denied, as under sandbox profiles like nono. Compare `git rev-parse origin/<branch>` with the commit id from the API instead, and say which check proved the branch is current.
+
 Auto-fill from commit history (`--fill` implies `--push`, so SSH-agent path only):
 ```bash
 glab mr create --fill --yes
@@ -120,9 +122,12 @@ Create draft:
 glab mr create --fill --draft --yes
 ```
 
-Create merge request linked to an issue:
+Mind `--related-issue`: with `--yes` and no usable source branch, `glab` creates one from the issue, ignores `--source-branch`, and opens an MR with no changes. Pass `--source-branch` explicitly and link the issue in the description (`Refs #42.`) instead.
+
+The create output names the source branch it used. Confirm the MR points where intended:
+
 ```bash
-glab mr create --related-issue 42 --fill --yes
+glab mr view <iid> --output json | jq '{source_branch, target_branch, sha, draft}'
 ```
 
 ### List and view
@@ -277,6 +282,8 @@ glab api projects/:id/issues/:iid/notes --field body=@/tmp/comment.md
 | `glab issue list -A @me` | `-A` is `--all`; assignee is `-a`, so `-a @me` |
 | `glab issue view <iid>` in agent context | Interactive; use `glab issue list --output json --jq '.[] \| select(.iid==N)'` |
 | `git ls-remote` to check if a branch exists | May route through SSH. Use `glab api "projects/<id>/repository/branches/<branch>"`. |
+| `glab mr create --source-branch X --related-issue N --yes` | Creates a branch from the issue and ignores `--source-branch`, opening an empty MR. Close the MR and delete the generated branch, then link the issue in the description. |
+| `git fetch` fails with `correct access rights` | `~/.ssh` is denied under sandbox profiles (nono). Compare `git rev-parse origin/<branch>` with the API commit id instead. |
 | Using `--state` on `mr list` | No such flag; use `--all`, `--merged`, or `--closed` |
 | Issue threaded replies | `glab issue note` is root-level only; use `glab api .../discussions/<id>/notes` for threaded replies |
 
