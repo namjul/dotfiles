@@ -22,7 +22,7 @@ fnox = "1.21.0"
 
 [tasks."fig:test"]
 description = "Run fig tests"
-run = "deno test -A"
+run = "deno test -A fig/"
 
 [tasks."fig:lint"]
 description = "Lint fig modules"
@@ -33,7 +33,7 @@ description = "Type-check fig modules"
 run = "deno check fig"
 
 [tasks."fig:format"]
-description = "Type-check fig modules"
+description = "Format fig modules"
 run = "deno fmt fig"
 
 [tasks."fig:verify"]
@@ -59,5 +59,25 @@ echo "age key found: $AGE_KEY ($recipient)"
 """
 
 [tasks."aspects:check"]
-description = "Type-check fig modules"
+description = "Type-check aspect modules"
 run = "deno check aspects/**/*.ts"
+
+[tasks."nono:check"]
+description = "Validate nono sandbox profiles"
+run = "set -e; for p in aspects/dotfiles/files/.config/nono/profiles/*.json; do nono profile validate --strict \"$p\"; done"
+
+[tasks."shell:check"]
+description = "Syntax-check bash, sh, and fish scripts"
+run = [
+  "rg -0 -lU --hidden '\\A#!.*\\b(ba)?sh\\b' install.sh bin aspects -g '!aspects/server/archive' -g '!vendor' | xargs -0 -r -n1 bash -n",
+  "{ rg -0 --files --hidden -g '*.fish' aspects/dotfiles/files/.config/fish; rg -0 -lU --hidden '\\A#!.*\\bfish\\b' bin; } | xargs -0 -r -n1 fish -n",
+]
+
+[tasks."lua:check"]
+description = "Syntax-check Lua files"
+run = "rg -0 --files --hidden -g '*.lua' -g '!aspects/server/archive' -g '!vendor' -g '!.git' | xargs -0 -r luac -p"
+
+[tasks.verify]
+alias = "ci"
+description = "Run all local verification checks"
+depends = ["fig:verify", "aspects:check", "nono:check", "shell:check", "lua:check"]
