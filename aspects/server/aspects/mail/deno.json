@@ -1,13 +1,23 @@
 {
+  "unstable": ["bundle"],
   "imports": {
+    "@ark-ui/react": "npm:@ark-ui/react@5.40.3",
     "@evolu/common": "npm:@evolu/common@8.30.0",
     "@hono/oidc-auth": "npm:@hono/oidc-auth@1.10.1",
     "@tailwindcss/browser": "npm:@tailwindcss/browser@4.3.5",
+    "@types/react": "npm:@types/react@19.3.4",
+    "@types/react-dom": "npm:@types/react-dom@19.3.0",
     "hono": "npm:hono@4.13.27",
     "imapflow": "npm:imapflow@2.15.1",
-    "postal-mime": "npm:postal-mime@4.3.0"
+    "postal-mime": "npm:postal-mime@4.3.0",
+    "react": "npm:react@19.3.1",
+    "react-dom": "npm:react-dom@19.3.1"
   },
   "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "react",
+    "jsxImportSourceTypes": "@types/react",
+    "lib": ["deno.window", "deno.unstable", "dom", "dom.iterable"],
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,

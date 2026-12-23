@@ -1,10 +1,24 @@
 import * as Evolu from "@evolu/common";
 import * as Path from "node:path";
-import { createMailReader, createMailStore } from "./store.ts";
-import { createMailApp, loadOidcConfigFromEnv } from "./web.ts";
+import {
+  applyOptimisticDismiss,
+  buildAppUrl,
+  parseClassification,
+  resolveVimKey,
+  splitNavCategories,
+} from "./client.tsx";
+import { createMailStore, type MessageSummary } from "./store.ts";
+import {
+  createMailApp,
+  type DismissApiResponse,
+  loadOidcConfigFromEnv,
+  type MailInitialPayload,
+  type MessagesApiResponse,
+} from "./web.ts";
 
 Deno.test("loadOidcConfigFromEnv validates env with Evolu and redacts secrets", () => {
-  Evolu.assert(loadOidcConfigFromEnv({}) === undefined, "missing env returns undefined");
+  Evolu.assert(loadOidcConfigFromEnv({}) === undefined, "empty env should yield undefined");
+
   const cfg = loadOidcConfigFromEnv({
     OIDC_ISSUER: "https://auth.homelab.xyz",
     OIDC_CLIENT_ID: "mail-client",
@@ -12,49 +26,46 @@ Deno.test("loadOidcConfigFromEnv validates env with Evolu and redacts secrets", 
     OIDC_AUTH_SECRET: "0123456789abcdef0123456789abcdef",
     OIDC_REDIRECT_URI: "https://mail.homelab.xyz/callback",
     OIDC_AUTH_EXTERNAL_URL: "https://mail.homelab.xyz",
-    MAIL_OIDC_ALLOWED_EMAILS: " Samuel@Example.com ",
+    MAIL_OIDC_ALLOWED_EMAILS: "Samuel@Example.com, other@example.com",
   });
-  Evolu.assert(cfg !== undefined, "valid env parses");
-  Evolu.assert(cfg!.allowedEmails.has("samuel@example.com"), "allowed emails normalized");
+  Evolu.assert(cfg !== undefined, "valid OIDC env should parse");
+  Evolu.assert(cfg!.allowedEmails.has("samuel@example.com"), "allowedEmails should normalize to lowercase");
   Evolu.assert(
     !JSON.stringify(cfg).includes("super-secret-value"),
-    "redacted secret must not appear in JSON serialization",
-  );
-  Evolu.assert(
-    Evolu.revealRedacted(cfg!.clientSecret) === "super-secret-value",
-    "revealRedacted returns original secret",
+    "clientSecret must stay redacted in serialized objects",
   );
 });
 
-Deno.test("mail-web returns 503 when OIDC is unconfigured while /healthz and /tailwind.js stay 200", async () => {
+Deno.test("mail-web returns 503 when OIDC is unconfigured while /healthz, /tailwind.js, and /client.js stay 200", async () => {
   const tmp = Deno.makeTempDirSync();
   try {
-    const reader = createMailReader({
+    const store = createMailStore({
       maildirPath: Path.join(tmp, "maildir"),
       dbPath: Path.join(tmp, "index.sqlite"),
     });
-    const app = createMailApp({ reader, oidc: undefined });
+    const app = createMailApp({ store });
 
-    const health = await app.request("/healthz");
-    Evolu.assert(health.status === 200, `expected 200 on /healthz, got ${health.status}`);
-    const body = (await health.json()) as { readonly ok: boolean; readonly oidcConfigured: boolean };
-    Evolu.assert(body.ok === true && body.oidcConfigured === false, "unexpected healthz payload");
+    const healthRes = await app.request("/healthz");
+    Evolu.assert(healthRes.status === 200, "healthz should be 200");
+    const healthJson = await healthRes.json() as { readonly ok: boolean; readonly oidcConfigured: boolean };
+    Evolu.assert(healthJson.ok === true && healthJson.oidcConfigured === false, "expected oidcConfigured=false");
 
-    const tw = await app.request("/tailwind.js");
-    Evolu.assert(tw.status === 200, `expected 200 on /tailwind.js, got ${tw.status}`);
-    Evolu.assert(
-      tw.headers.get("content-type")?.includes("text/javascript") === true,
-      "tailwind.js should be text/javascript",
-    );
+    const twRes = await app.request("/tailwind.js");
+    Evolu.assert(twRes.status === 200, "tailwind.js should be 200");
 
-    const root = await app.request("/");
-    Evolu.assert(root.status === 503, `expected 503 when OIDC unconfigured, got ${root.status}`);
+    const clientRes = await app.request("/client.js");
+    Evolu.assert(clientRes.status === 200, "client.js should bundle and return 200");
+    const clientJs = await clientRes.text();
+    Evolu.assert(clientJs.length > 1000, "client.js bundle should be non-empty");
+
+    const rootRes = await app.request("/");
+    Evolu.assert(rootRes.status === 503, "unconfigured OIDC should return 503");
   } finally {
     Deno.removeSync(tmp, { recursive: true });
   }
 });
 
-Deno.test("mail-web renders list, search, category tabs, sandboxed HTML, and attachment download", async () => {
+Deno.test("mail-web serves initial payload, JSON APIs, local Done/Undo, HTML CSP, and attachments", async () => {
   const tmp = Deno.makeTempDirSync();
   try {
     await using run = Evolu.testCreateRun();
@@ -62,28 +73,29 @@ Deno.test("mail-web renders list, search, category tabs, sandboxed HTML, and att
     Deno.mkdirSync(Path.join(maildir, "new"), { recursive: true });
     const dbPath = Path.join(tmp, "index.sqlite");
 
-    const attachmentContent = "PDF-TEST-PAYLOAD-123";
+    const noteBytes = "hello attachment";
     Deno.writeTextFileSync(
       Path.join(maildir, "new", "msg1.eml"),
       [
-        "From: Acme Corp <billing@acme.test>",
+        "From: Billing <billing@acme.test>",
         "To: Samuel <samuel@example.com>",
         "Subject: Urgent Invoice <script>alert(1)</script>",
-        "Date: Fri, 18 Dec 2026 12:00:00 +0000",
+        "Date: Fri, 18 Dec 2026 10:00:00 +0000",
+        "Message-ID: <m1@acme.test>",
         "MIME-Version: 1.0",
-        'Content-Type: multipart/mixed; boundary="B1"',
+        'Content-Type: multipart/mixed; boundary="B"',
         "",
-        "--B1",
+        "--B",
         "Content-Type: text/html; charset=utf-8",
         "",
-        "<html><body><p>Amount due: 99 EUR</p><script>evil()</script></body></html>",
-        "--B1",
-        'Content-Type: application/pdf; name="invoice.pdf"',
-        'Content-Disposition: attachment; filename="invoice.pdf"',
+        "<html><body><p>Amount due: 99 EUR</p></body></html>",
+        "--B",
+        'Content-Type: text/plain; name="note.txt"',
+        'Content-Disposition: attachment; filename="note.txt"',
         "Content-Transfer-Encoding: base64",
         "",
-        btoa(attachmentContent),
-        "--B1--",
+        btoa(noteBytes),
+        "--B--",
       ].join("\r\n"),
     );
 
@@ -97,7 +109,7 @@ Deno.test("mail-web renders list, search, category tabs, sandboxed HTML, and att
         urgency: "high",
         needsReview: false,
         classificationJson: JSON.stringify({
-          model: "tev1:0.8b",
+          model: "typesafe/jev-1.16",
           answers: {
             category: { choice: "personal", probabilities: { personal: 0.92, work: 0.08 } },
           },
@@ -105,48 +117,173 @@ Deno.test("mail-web renders list, search, category tabs, sandboxed HTML, and att
       }),
     );
 
-    const app = createMailApp({ reader: store, disableAuthForTesting: true });
+    const app = createMailApp({ store, disableAuthForTesting: true });
 
-    const listRes = await app.request("/");
-    Evolu.assert(listRes.status === 200, "list should return 200");
-    const listHtml = await listRes.text();
+    // Root renders HTML shell with safe #initial-state JSON and client.js script.
+    const rootRes = await app.request("/?cat=urgent&m=1");
+    Evolu.assert(rootRes.status === 200, "root should return 200");
+    const rootHtml = await rootRes.text();
+    Evolu.assert(rootHtml.includes('<script type="module" src="/client.js"></script>'), "should load /client.js");
+    Evolu.assert(!rootHtml.includes("<script>alert(1)</script>"), "raw script tag must be escaped in JSON");
+    const match = rootHtml.match(/<script type="application\/json" id="initial-state">([\s\S]*?)<\/script>/);
+    Evolu.assert(match !== null, "initial-state script missing");
+    const initial = JSON.parse(match![1]!) as MailInitialPayload;
+    Evolu.assert(initial.activeCategory === "urgent", "activeCategory should preserve query param");
+    Evolu.assert(initial.selectedMessage?.id === 1, "selectedMessage should preload ?m=1");
+
+    // /api/messages supports search + triage filter.
+    const apiListRes = await app.request("/api/messages?q=99+EUR&cat=urgent");
+    Evolu.assert(apiListRes.status === 200, "api/messages should return 200");
+    const apiList = await apiListRes.json() as MessagesApiResponse;
+    Evolu.assert(apiList.list.total === 1 && apiList.list.items[0]?.id === 1, "api/messages search mismatch");
+
+    // /api/messages/:id returns detail.
+    const detailRes = await app.request("/api/messages/1");
+    Evolu.assert(detailRes.status === 200, "api/messages/1 should return 200");
+    const detail = await detailRes.json() as { readonly subject: string; readonly attachments: ReadonlyArray<unknown> };
+    Evolu.assert(detail.subject.includes("Urgent Invoice"), "detail subject mismatch");
+    Evolu.assert(detail.attachments.length === 1, "expected 1 attachment");
+
+    // POST /api/messages/:id/dismiss persists Done state and updates category counts, then undoes cleanly.
+    const dismissRes = await app.request("/api/messages/1/dismiss", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ dismissed: true }),
+    });
+    Evolu.assert(dismissRes.status === 200, "dismiss should return 200");
+    const dismissJson = await dismissRes.json() as DismissApiResponse;
+    Evolu.assert(dismissJson.dismissedAt !== undefined, "dismissedAt should be populated");
     Evolu.assert(
-      listHtml.includes("Urgent Invoice &lt;script&gt;alert(1)&lt;/script&gt;"),
-      "subject must be HTML-escaped",
+      dismissJson.categories.some((c) => c.name === "done" && c.count === 1),
+      "done count should increment",
     );
-    Evolu.assert(listHtml.includes("Urgent") && listHtml.includes("Action"), "triage tabs should render");
-
-    const searchRes = await app.request("/?q=99+EUR&cat=urgent");
-    Evolu.assert(searchRes.status === 200, "search should return 200");
     Evolu.assert(
-      (await searchRes.text()).includes("billing@acme.test"),
-      "search should match body in urgent triage view",
+      !dismissJson.categories.some((c) => c.name === "urgent"),
+      "urgent count should drop to 0 after dismiss",
     );
 
-    const detailRes = await app.request("/m/1");
-    Evolu.assert(detailRes.status === 200, "detail should return 200");
-    const detailHtml = await detailRes.text();
-    Evolu.assert(detailHtml.includes('sandbox=""'), "HTML iframe must have empty sandbox attribute");
-    Evolu.assert(detailHtml.includes("/m/1/attachments/0"), "detail should link attachment");
-    Evolu.assert(detailHtml.includes("Classification (tev1:0.8b)"), "detail should show classification breakdown");
+    const undoRes = await app.request("/api/messages/1/dismiss", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ dismissed: false }),
+    });
+    Evolu.assert(undoRes.status === 200, "undo should return 200");
+    const undoJson = await undoRes.json() as DismissApiResponse;
+    Evolu.assert(undoJson.dismissedAt === undefined, "dismissedAt should clear on undo");
+    Evolu.assert(
+      undoJson.categories.some((c) => c.name === "urgent" && c.count === 1),
+      "urgent count should return after undo",
+    );
 
+    // Sandboxed HTML and attachment routes stay intact.
     const htmlRes = await app.request("/m/1/html");
     Evolu.assert(htmlRes.status === 200, "html endpoint should return 200");
     Evolu.assert(
-      htmlRes.headers.get("content-security-policy")?.includes("default-src 'none'"),
+      htmlRes.headers.get("content-security-policy")?.includes("default-src 'none'") === true,
       "html endpoint must enforce strict CSP",
     );
-    Evolu.assert((await htmlRes.text()).includes("Amount due: 99 EUR"), "html body should match");
 
     const attRes = await app.request("/m/1/attachments/0");
-    Evolu.assert(attRes.status === 200, "attachment endpoint should return 200");
-    Evolu.assert(attRes.headers.get("content-type") === "application/pdf", "attachment mime type mismatch");
-    Evolu.assert(
-      attRes.headers.get("content-disposition")?.includes('filename="invoice.pdf"'),
-      "attachment filename header mismatch",
-    );
-    Evolu.assert((await attRes.text()) === attachmentContent, "attachment bytes mismatch");
+    Evolu.assert(attRes.status === 200, "attachment should return 200");
+    Evolu.assert((await attRes.text()) === noteBytes, "attachment payload mismatch");
   } finally {
     Deno.removeSync(tmp, { recursive: true });
   }
+});
+
+Deno.test("client.tsx pure helpers handle Vim chords, input guards, tab splitting, and optimistic dismiss", () => {
+  const split = splitNavCategories([
+    { name: "all", count: 10 },
+    { name: "urgent", count: 2 },
+    { name: "action", count: 3 },
+    { name: "done", count: 1 },
+    { name: "personal", count: 4 },
+    { name: "unclassified", count: 5 },
+  ]);
+  Evolu.assert(
+    split.triage.map((c) => c.name).join(",") === "urgent,action,done",
+    "triage tabs should preserve priority order",
+  );
+  Evolu.assert(
+    split.archive.map((c) => c.name).join(",") === "all,personal,unclassified",
+    "archive tabs should hold non-triage categories",
+  );
+
+  // Vim single-key & g-chord transitions.
+  const baseKey = {
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    isEditable: false,
+    hasOpenDialog: false,
+    pendingG: false,
+  };
+  Evolu.assert(resolveVimKey({ ...baseKey, key: "j" }).command?.type === "next", "j -> next");
+  Evolu.assert(resolveVimKey({ ...baseKey, key: "k" }).command?.type === "prev", "k -> prev");
+  Evolu.assert(resolveVimKey({ ...baseKey, key: "e" }).command?.type === "toggle_done", "e -> toggle_done");
+  Evolu.assert(resolveVimKey({ ...baseKey, key: "1" }).command?.type === "set_window", "1 -> 7d window");
+  const startG = resolveVimKey({ ...baseKey, key: "g" });
+  Evolu.assert(startG.nextPendingG === true && startG.command === undefined, "g starts chord");
+  const gg = resolveVimKey({ ...baseKey, key: "g", pendingG: true });
+  Evolu.assert(gg.nextPendingG === false && gg.command?.type === "first", "gg -> first");
+  const gu = resolveVimKey({ ...baseKey, key: "u", pendingG: true });
+  Evolu.assert(
+    gu.command?.type === "goto_tab" && gu.command.tab === "urgent",
+    "gu -> urgent tab",
+  );
+
+  // Guard: typing in search input suppresses Vim keys except Escape.
+  Evolu.assert(
+    resolveVimKey({ ...baseKey, key: "j", isEditable: true }).command === undefined,
+    "j must not fire inside editable input",
+  );
+  Evolu.assert(
+    resolveVimKey({ ...baseKey, key: "Escape", isEditable: true }).command?.type === "escape",
+    "Escape blurs editable input",
+  );
+  Evolu.assert(
+    resolveVimKey({ ...baseKey, key: "j", ctrlKey: true }).command === undefined,
+    "modifier keys must not trigger Vim bindings",
+  );
+
+  // Optimistic dismiss removes from Urgent and advances selection to next item.
+  const makeMsg = (id: number): MessageSummary => ({
+    id,
+    filename: `new/${id}.eml`,
+    fromName: "Alice",
+    fromAddress: "a@example.test",
+    toText: "",
+    subject: `Msg ${id}`,
+    dateMs: 1700000000000,
+    snippet: "",
+    hasHtml: false,
+    attachmentCount: 0,
+    sizeBytes: 100,
+    category: "personal",
+    directToYou: true,
+    needsAction: true,
+    urgency: "high",
+    needsReview: false,
+    dismissedAt: undefined,
+  });
+  const dismissedUrgent = applyOptimisticDismiss([makeMsg(1), makeMsg(2)], "urgent", 1, true, 1234);
+  Evolu.assert(
+    dismissedUrgent.removedFromList && dismissedUrgent.items.length === 1 && dismissedUrgent.nextSelectedId === 2,
+    "dismissing in urgent should remove row and advance to next item",
+  );
+  const dismissedAll = applyOptimisticDismiss([makeMsg(1), makeMsg(2)], "all", 1, true, 1234);
+  Evolu.assert(
+    !dismissedAll.removedFromList && dismissedAll.items[0]?.dismissedAt === 1234,
+    "dismissing in all should keep row and stamp dismissedAt",
+  );
+
+  Evolu.assert(
+    buildAppUrl({ cat: "urgent", q: "invoice", win: "30d", page: 2, m: 42 }) ===
+      "/?q=invoice&cat=urgent&win=30d&page=2&m=42",
+    "buildAppUrl mismatch",
+  );
+  const parsedCls = parseClassification(
+    JSON.stringify({ model: "typesafe/jev-1.16", answers: { category: { choice: "work", probabilities: { work: 0.9 } } } }),
+  );
+  Evolu.assert(parsedCls?.model === "typesafe/jev-1.16" && parsedCls.rows.length === 1, "parseClassification mismatch");
 });

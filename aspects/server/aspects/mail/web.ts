@@ -1,6 +1,6 @@
 #!/usr/bin/env -S deno run
 
-/** Read-only Hono web UI for the homelab Maildir archive, authenticated via Pocket ID OIDC. */
+/** Hono web server + Deno.bundle client host for the homelab Maildir archive, authenticated via Pocket ID OIDC. */
 
 import * as Evolu from "@evolu/common";
 import {
@@ -11,17 +11,18 @@ import {
   revokeSession,
 } from "@hono/oidc-auth";
 import tailwindScript from "@tailwindcss/browser" with { type: "text" };
-import { type Context, Hono, type MiddlewareHandler } from "hono";
+import { type Context, Hono } from "hono";
 import { html, raw } from "hono/html";
 import {
-  type AttachmentRecord,
   type CategoryCount,
-  createMailReader,
+  createMailStore,
   formatStoreError,
-  type MailReader,
+  type ListMessagesResult,
+  type MailWebStore,
   type MessageDetail,
-  type MessageSummary,
 } from "./store.ts";
+
+export type RecencyWindow = "7d" | "30d" | "all";
 
 export interface OidcConfig {
   readonly issuer: Evolu.NonEmptyTrimmedString;
@@ -35,9 +36,32 @@ export interface OidcConfig {
 }
 
 export interface MailWebOptions {
-  readonly reader: MailReader;
+  readonly store: MailWebStore;
   readonly oidc?: OidcConfig | undefined;
   readonly disableAuthForTesting?: boolean | undefined;
+}
+
+export interface MailInitialPayload {
+  readonly userEmail: string | undefined;
+  readonly indexReady: boolean;
+  readonly categories: ReadonlyArray<CategoryCount>;
+  readonly list: ListMessagesResult;
+  readonly activeCategory: string;
+  readonly query: string;
+  readonly window: RecencyWindow;
+  readonly selectedMessage: MessageDetail | undefined;
+}
+
+export interface MessagesApiResponse {
+  readonly indexReady: boolean;
+  readonly categories: ReadonlyArray<CategoryCount>;
+  readonly list: ListMessagesResult;
+}
+
+export interface DismissApiResponse {
+  readonly id: number;
+  readonly dismissedAt: number | undefined;
+  readonly categories: ReadonlyArray<CategoryCount>;
 }
 
 const OidcEnvSchema = Evolu.object({
@@ -49,64 +73,24 @@ const OidcEnvSchema = Evolu.object({
   OIDC_AUTH_EXTERNAL_URL: Evolu.NonEmptyTrimmedString,
 });
 
+const DismissBodySchema = Evolu.object({
+  dismissed: Evolu.Boolean,
+});
+
 const PAGE_SIZE = 50;
 
-type Html = ReturnType<typeof html>;
-
-const TW_CARD =
-  "rounded-xl border border-neutral-300 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 p-4 grid gap-3 content-start";
-const TW_PILL =
-  "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs border border-neutral-300 dark:border-neutral-700";
-const TW_PILL_ON =
-  "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs border border-amber-600 dark:border-amber-400 bg-amber-500/20 font-semibold";
-const TW_PILL_URGENT =
-  "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs border border-red-600 dark:border-red-400 bg-red-500/15 text-red-700 dark:text-red-300 font-semibold";
-const TW_BTN =
-  "px-3 py-1.5 rounded-md border border-neutral-300 dark:border-neutral-700 text-sm cursor-pointer no-underline hover:bg-neutral-100 dark:hover:bg-neutral-800";
-const TW_BTN_PRIMARY =
-  "px-3 py-1.5 rounded-md border border-amber-600 dark:border-amber-400 bg-amber-500/15 font-semibold text-sm cursor-pointer hover:bg-amber-500/25";
-const TW_INPUT =
-  "flex-1 px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm";
-
-const formatDate = (ms: number): string => {
-  const d = new Date(ms);
-  if (Number.isNaN(d.getTime())) return "";
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  const hh = String(d.getHours()).padStart(2, "0");
-  const min = String(d.getMinutes()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd} ${hh}:${min}`;
+const EMPTY_LIST: ListMessagesResult = {
+  items: [],
+  total: 0,
+  page: 1,
+  pageSize: PAGE_SIZE,
+  totalPages: 1,
 };
 
-const formatBytes = (bytes: number): string => {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
-};
+const safeJsonForScript = (value: unknown): string =>
+  JSON.stringify(value).replaceAll("<", "\\u003c");
 
-const formatSender = (msg: MessageSummary): string => {
-  if (msg.fromName && msg.fromAddress) return `${msg.fromName} <${msg.fromAddress}>`;
-  return msg.fromName || msg.fromAddress || "(unknown sender)";
-};
-
-const buildListHref = (params: {
-  readonly q?: string | undefined;
-  readonly cat?: string | undefined;
-  readonly page?: number | undefined;
-}): string => {
-  const sp = new URLSearchParams();
-  if (params.q && params.q.trim().length > 0) sp.set("q", params.q.trim());
-  if (params.cat && params.cat !== "all") sp.set("cat", params.cat);
-  if (params.page && params.page > 1) sp.set("page", String(params.page));
-  const qs = sp.toString();
-  return qs ? `/?${qs}` : "/";
-};
-
-// Hono renderer middleware owns the HTML document shell and vendored Tailwind script.
-const pageLayout: MiddlewareHandler = async (c, next): Promise<void> => {
-  c.setRenderer((content) =>
-    c.html(html`<!doctype html>
+const renderAppShell = (initial: MailInitialPayload): ReturnType<typeof html> => html`<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -115,281 +99,94 @@ const pageLayout: MiddlewareHandler = async (c, next): Promise<void> => {
   <script src="/tailwind.js"></script>
 </head>
 <body class="bg-white text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100 antialiased">
-${raw(typeof content === "string" ? content : String(content))}
+<script type="application/json" id="initial-state">${raw(safeJsonForScript(initial))}</script>
+<div id="root"></div>
+<script type="module" src="/client.js"></script>
 </body>
-</html>`)
-  );
-  await next();
-};
+</html>`;
 
-const renderShell = (userEmail: string | undefined, content: Html): Html => html`
-<main class="max-w-5xl mx-auto p-4 sm:p-6 grid gap-5">
-  <header class="flex flex-wrap justify-between items-baseline gap-3 pb-3 border-b border-neutral-300 dark:border-neutral-800">
+const renderNoticePage = (title: string, bodyHtml: ReturnType<typeof html>): ReturnType<typeof html> => html`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${title}</title>
+  <script src="/tailwind.js"></script>
+</head>
+<body class="bg-white text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100 antialiased">
+<main class="max-w-3xl mx-auto p-6 grid gap-5">
+  <header class="pb-3 border-b border-neutral-300 dark:border-neutral-800">
     <a href="/" class="text-2xl font-semibold tracking-tight no-underline text-inherit">mail</a>
-    ${userEmail
-      ? html`<div class="font-mono text-xs opacity-70 flex items-center gap-3">
-          <span>${userEmail}</span>
-          <a href="/logout" class="underline">sign out</a>
-        </div>`
-      : ""}
   </header>
-  ${content}
+  <div class="rounded-xl border border-neutral-300 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 p-4">
+    ${bodyHtml}
+  </div>
 </main>
-`;
+</body>
+</html>`;
 
-const formatCategoryLabel = (name: string): string => {
-  switch (name) {
-    case "all":
-      return "All";
-    case "urgent":
-      return "Urgent";
-    case "action":
-      return "Action";
-    case "review":
-      return "Review";
-    case "unclassified":
-      return "Unclassified";
-    case "email_lists":
-      return "Email Lists";
-    case "potential_spam":
-      return "Potential Spam";
-    default:
-      return name.charAt(0).toUpperCase() + name.slice(1);
-  }
-};
+const CLIENT_ENTRY = decodeURIComponent(new URL("./client.tsx", import.meta.url).pathname);
 
-const renderTriagePills = (msg: MessageSummary): Html => html`
-  ${msg.urgency === "high" ? html`<span class="${TW_PILL_URGENT}">urgent</span>` : ""}
-  ${msg.urgency === "low" ? html`<span class="${TW_PILL_ON}">soon</span>` : ""}
-  ${msg.needsAction ? html`<span class="${TW_PILL_ON}">action</span>` : ""}
-  ${msg.needsReview ? html`<span class="${TW_PILL}">review</span>` : ""}
-  ${msg.category ? html`<span class="${TW_PILL}">${formatCategoryLabel(msg.category)}</span>` : ""}
-`;
+let cachedClientBundle: Promise<Evolu.Result<string, string>> | undefined;
 
-const renderClassificationDetails = (rawJson: string | undefined): Html => {
-  if (!rawJson) return html``;
-  const parsed = Evolu.trySync(() => JSON.parse(rawJson) as unknown, () => undefined);
-  if (!parsed.ok || !Evolu.isPlainObject(parsed.value)) return html``;
-  const model = typeof parsed.value["model"] === "string" ? parsed.value["model"] : "unknown";
-  const answers = Evolu.isPlainObject(parsed.value["answers"])
-    ? (parsed.value["answers"] as Readonly<Record<string, unknown>>)
-    : undefined;
-  if (!answers) return html``;
-
-  const rows = Object.entries(answers).map(([qKey, rawAns]) => {
-    if (!Evolu.isPlainObject(rawAns)) return html``;
-    const choice = typeof rawAns["choice"] === "string" ? rawAns["choice"] : "-";
-    const probs = Evolu.isPlainObject(rawAns["probabilities"])
-      ? Object.entries(rawAns["probabilities"] as Record<string, unknown>)
-        .filter((e): e is [string, number] => typeof e[1] === "number")
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 3)
-        .map(([k, v]) => `${k} ${Math.round(v * 100)}%`)
-        .join(" · ")
-      : "";
-    return html`
-      <dt class="font-mono text-xs opacity-65">${qKey}</dt>
-      <dd class="m-0 font-mono text-xs"><strong>${choice}</strong>${probs ? html` <span class="opacity-65">(${probs})</span>` : ""}</dd>
-    `;
+export const bundleClientJs = (): Promise<Evolu.Result<string, string>> => {
+  if (cachedClientBundle !== undefined) return cachedClientBundle;
+  const pending = Evolu.tryAsync(
+    async () => {
+      const result = await Deno.bundle({
+        entrypoints: [CLIENT_ENTRY],
+        platform: "browser",
+        write: false,
+        minify: true,
+      });
+      if (!result.success) {
+        throw new Error(result.errors.map((e) => e.text).join("; "));
+      }
+      const output = result.outputFiles?.[0];
+      if (output === undefined) {
+        throw new Error("Client bundle produced no output");
+      }
+      return output.text();
+    },
+    (cause) => (cause instanceof Error ? cause.message : String(cause)),
+  ).then((res) => {
+    if (!res.ok) cachedClientBundle = undefined;
+    return res;
   });
-
-  return html`
-    <details class="pt-3 border-t border-neutral-200 dark:border-neutral-800">
-      <summary class="cursor-pointer text-xs opacity-70">Classification (${model})</summary>
-      <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 mt-2 m-0">${rows}</dl>
-    </details>
-  `;
+  cachedClientBundle = pending;
+  return pending;
 };
 
-const renderTabs = (
-  categories: ReadonlyArray<CategoryCount>,
-  activeCategory: string,
-  query: string,
-): Html => html`
-  <nav class="flex gap-2 overflow-x-auto pb-1" aria-label="Categories">
-    ${categories.map((cat) => {
-      const label = formatCategoryLabel(cat.name);
-      const isActive = cat.name === activeCategory;
-      const href = buildListHref({ q: query, cat: cat.name });
-      return html`
-        <a href="${href}" class="${isActive ? TW_PILL_ON : TW_PILL} whitespace-nowrap no-underline text-inherit">
-          <span>${label}</span>
-          <span class="opacity-60 font-mono">${cat.count}</span>
-        </a>
-      `;
-    })}
-  </nav>
-`;
-
-const renderListView = (params: {
-  readonly userEmail: string | undefined;
-  readonly categories: ReadonlyArray<CategoryCount>;
-  readonly activeCategory: string;
-  readonly query: string;
-  readonly items: ReadonlyArray<MessageSummary>;
-  readonly total: number;
-  readonly page: number;
-  readonly totalPages: number;
-}): Html => {
-  const returnHref = buildListHref({
-    q: params.query,
-    cat: params.activeCategory,
-    page: params.page,
-  });
-
-  return renderShell(
-    params.userEmail,
-    html`
-      <form class="flex gap-2" method="get" action="/">
-        ${params.activeCategory !== "all"
-          ? html`<input type="hidden" name="cat" value="${params.activeCategory}">`
-          : ""}
-        <input type="search" name="q" value="${params.query}" placeholder="Search subject, sender, body..." class="${TW_INPUT}">
-        <button type="submit" class="${TW_BTN_PRIMARY}">Search</button>
-      </form>
-
-      ${renderTabs(params.categories, params.activeCategory, params.query)}
-
-      <div class="flex justify-between items-center font-mono text-xs opacity-65">
-        <span>${params.total} message${params.total === 1 ? "" : "s"}</span>
-        <span>page ${params.page} / ${params.totalPages}</span>
-      </div>
-
-      ${params.items.length === 0
-        ? html`<div class="${TW_CARD}"><p class="text-sm opacity-70 m-0">No messages match this view.</p></div>`
-        : html`<div class="rounded-xl border border-neutral-300 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden">
-            ${params.items.map((msg) => {
-              const detailHref = `/m/${msg.id}?back=${encodeURIComponent(returnHref)}`;
-              return html`
-                <a href="${detailHref}" class="block px-4 py-3 no-underline text-inherit hover:bg-amber-500/10">
-                  <div class="flex justify-between items-baseline gap-3">
-                    <span class="font-semibold text-sm truncate">${formatSender(msg)}</span>
-                    <span class="font-mono text-xs opacity-60 whitespace-nowrap">${formatDate(msg.dateMs)}</span>
-                  </div>
-                  <div class="flex flex-wrap items-center gap-1.5 mt-0.5">
-                    <span class="text-sm font-medium">${msg.subject}</span>
-                    ${renderTriagePills(msg)}
-                    ${msg.attachmentCount > 0
-                      ? html`<span class="${TW_PILL}">${msg.attachmentCount} att${msg.attachmentCount === 1 ? "" : "s"}</span>`
-                      : ""}
-                  </div>
-                  ${msg.snippet ? html`<p class="text-xs opacity-65 truncate mt-0.5 m-0">${msg.snippet}</p>` : ""}
-                </a>
-              `;
-            })}
-          </div>`}
-
-      <div class="flex justify-between items-center text-sm">
-        ${params.page > 1
-          ? html`<a class="${TW_BTN}" href="${buildListHref({ q: params.query, cat: params.activeCategory, page: params.page - 1 })}">&larr; Newer</a>`
-          : html`<span></span>`}
-        ${params.page < params.totalPages
-          ? html`<a class="${TW_BTN}" href="${buildListHref({ q: params.query, cat: params.activeCategory, page: params.page + 1 })}">Older &rarr;</a>`
-          : html`<span></span>`}
-      </div>
-    `,
-  );
-};
-
-const renderAttachmentBar = (msgId: number, attachments: ReadonlyArray<AttachmentRecord>): Html => {
-  if (attachments.length === 0) return html``;
-  return html`
-    <div class="flex flex-wrap gap-2 pt-3 border-t border-neutral-200 dark:border-neutral-800">
-      ${attachments.map((att) => html`
-        <a href="/m/${msgId}/attachments/${att.partIndex}" class="${TW_BTN} inline-flex items-center gap-2 text-xs">
-          <span>${att.filename}</span>
-          <span class="font-mono opacity-60">${formatBytes(att.sizeBytes)}</span>
-        </a>
-      `)}
-    </div>
-  `;
-};
-
-const renderDetailView = (params: {
-  readonly userEmail: string | undefined;
-  readonly msg: MessageDetail;
-  readonly backHref: string;
-  readonly forceText: boolean;
-}): Html => {
-  const { msg, backHref, forceText } = params;
-  const showHtml = msg.hasHtml && !forceText;
-
-  return renderShell(
-    params.userEmail,
-    html`
-      <div class="flex justify-between items-center text-sm">
-        <a href="${backHref}" class="${TW_BTN}">&larr; Back</a>
-        <span class="font-mono text-xs opacity-60">${formatBytes(msg.sizeBytes)}</span>
-      </div>
-
-      <section class="${TW_CARD}">
-        <h1 class="text-lg font-semibold tracking-tight m-0">${msg.subject}</h1>
-        <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm m-0">
-          <dt class="opacity-60 font-medium">From</dt>
-          <dd class="m-0 break-words">${formatSender(msg)}</dd>
-          ${msg.toText
-            ? html`<dt class="opacity-60 font-medium">To</dt><dd class="m-0 break-words">${msg.toText}</dd>`
-            : ""}
-          <dt class="opacity-60 font-medium">Date</dt>
-          <dd class="m-0 font-mono text-xs self-center">${formatDate(msg.dateMs)}</dd>
-          ${msg.category || msg.urgency || msg.needsAction || msg.needsReview
-            ? html`<dt class="opacity-60 font-medium">Triage</dt><dd class="m-0 flex flex-wrap gap-1.5">${renderTriagePills(msg)}</dd>`
-            : ""}
-        </dl>
-        ${renderAttachmentBar(msg.id, msg.attachments)}
-        ${renderClassificationDetails(msg.classificationJson)}
-      </section>
-
-      <section class="${TW_CARD}">
-        ${msg.hasHtml
-          ? html`<div class="flex flex-wrap items-center justify-between gap-2 text-xs opacity-70">
-              <span>${showHtml ? "HTML view (remote images & scripts blocked)" : "Plain text view"}</span>
-              ${showHtml
-                ? html`<a class="underline" href="/m/${msg.id}?view=text&back=${encodeURIComponent(backHref)}">Switch to plain text</a>`
-                : html`<a class="underline" href="/m/${msg.id}?back=${encodeURIComponent(backHref)}">Switch to HTML</a>`}
-            </div>`
-          : ""}
-        ${showHtml
-          ? html`<iframe class="w-full min-h-[70vh] rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white" sandbox="" referrerpolicy="no-referrer" src="/m/${msg.id}/html"></iframe>`
-          : html`<pre class="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-relaxed">${msg.bodyText || "(empty message body)"}</pre>`}
-      </section>
-    `,
-  );
-};
-
-const parsePositiveIntParam = (raw: string | undefined): Evolu.PositiveInt | undefined => {
-  if (!raw || !/^\d+$/.test(raw)) return undefined;
-  const parsed = Evolu.PositiveInt.fromUnknown(Number.parseInt(raw, 10));
+const parsePositiveIntParam = (rawVal: string | undefined): number | undefined => {
+  if (!rawVal || !/^\d+$/.test(rawVal)) return undefined;
+  const parsed = Evolu.PositiveInt.fromUnknown(Number.parseInt(rawVal, 10));
   return parsed.ok ? parsed.value : undefined;
 };
 
-const parseNonNegativeIntParam = (raw: string | undefined): Evolu.NonNegativeInt | undefined => {
-  if (!raw || !/^\d+$/.test(raw)) return undefined;
-  const parsed = Evolu.NonNegativeInt.fromUnknown(Number.parseInt(raw, 10));
+const parseNonNegativeIntParam = (rawVal: string | undefined): number | undefined => {
+  if (!rawVal || !/^\d+$/.test(rawVal)) return undefined;
+  const parsed = Evolu.NonNegativeInt.fromUnknown(Number.parseInt(rawVal, 10));
   return parsed.ok ? parsed.value : undefined;
 };
 
-const safeBackHref = (raw: string | undefined): string => {
-  if (!raw || !raw.startsWith("/") || raw.startsWith("//")) return "/";
-  return raw;
-};
+export const parseRecencyWindow = (rawVal: string | undefined): RecencyWindow =>
+  rawVal === "7d" || rawVal === "30d" ? rawVal : "all";
+
+const windowToSinceDays = (win: RecencyWindow): number | undefined =>
+  win === "7d" ? 7 : win === "30d" ? 30 : undefined;
 
 const sanitizeDispositionFilename = (name: string): string =>
   name.replace(/[\r\n"\\]/g, "_").trim() || "attachment";
 
-const getUserEmail = async (
-  c: Context,
-  disableAuthForTesting: boolean,
-): Promise<string | undefined> => {
-  if (disableAuthForTesting) return "test@homelab.xyz";
+const getUserEmail = async (c: Context, disableAuth: boolean): Promise<string | undefined> => {
+  if (disableAuth) return "test@homelab.local";
   const auth = await getAuth(c);
   if (!auth) return undefined;
-  const email = auth["email"];
-  if (typeof email === "string" && email.length > 0) return email;
-  const preferred = auth["preferred_username"];
-  if (typeof preferred === "string" && preferred.length > 0) return preferred;
-  const sub = auth["sub"];
-  return typeof sub === "string" ? sub : undefined;
+  if (typeof auth.email === "string" && auth.email.length > 0) return auth.email;
+  if (typeof auth.preferred_username === "string" && auth.preferred_username.length > 0) {
+    return auth.preferred_username;
+  }
+  return typeof auth.sub === "string" ? auth.sub : undefined;
 };
 
 export const loadOidcConfigFromEnv = (
@@ -432,13 +229,48 @@ export const loadOidcConfigFromEnv = (
   };
 };
 
+const queryViewData = (
+  store: MailWebStore,
+  params: {
+    readonly query: string;
+    readonly category: string;
+    readonly window: RecencyWindow;
+    readonly page: number;
+  },
+): Evolu.Result<MessagesApiResponse, string> => {
+  const sinceDays = windowToSinceDays(params.window);
+  const catsRes = store.listCategories({ sinceDays });
+  if (!catsRes.ok) return Evolu.err(formatStoreError(catsRes.error));
+  if (!catsRes.value) {
+    return Evolu.ok({ indexReady: false, categories: [], list: EMPTY_LIST });
+  }
+
+  const listRes = store.listMessages({
+    query: params.query || undefined,
+    category: params.category,
+    sinceDays,
+    page: params.page,
+    pageSize: PAGE_SIZE,
+  });
+  if (!listRes.ok) return Evolu.err(formatStoreError(listRes.error));
+  if (!listRes.value) {
+    return Evolu.ok({ indexReady: false, categories: [], list: EMPTY_LIST });
+  }
+
+  return Evolu.ok({
+    indexReady: true,
+    categories: catsRes.value,
+    list: listRes.value,
+  });
+};
+
 export const createMailApp = (options: MailWebOptions): Hono => {
   const app = new Hono();
-  const { reader } = options;
+  const { store } = options;
   const disableAuth = options.disableAuthForTesting === true;
 
   app.get("/healthz", (c) => {
-    const statusRes = reader.getIndexStatus();
+    const statusRes = store.getIndexStatus();
     if (!statusRes.ok) {
       return c.json({ ok: false, error: formatStoreError(statusRes.error) }, 500);
     }
@@ -456,22 +288,28 @@ export const createMailApp = (options: MailWebOptions): Hono => {
       "cache-control": "public, max-age=86400",
     }));
 
-  app.use("*", pageLayout);
+  app.get("/client.js", async (c) => {
+    const bundled = await bundleClientJs();
+    if (!bundled.ok) {
+      return c.text(`Failed to bundle client.tsx: ${bundled.error}`, 500);
+    }
+    return c.body(bundled.value, 200, {
+      "content-type": "text/javascript; charset=utf-8",
+      "cache-control": "no-cache",
+    });
+  });
 
   if (!disableAuth) {
     const oidc = options.oidc;
     if (!oidc) {
-      app.all("*", (c) => {
-        c.status(503);
-        return c.render(
-          renderShell(
-            undefined,
-            html`<div class="${TW_CARD}">
-              <p class="text-sm m-0"><strong>OIDC not configured.</strong> Register the <code class="font-mono">mail</code> client in Pocket ID, write <code class="font-mono">OIDC_CLIENT_ID</code>, <code class="font-mono">OIDC_CLIENT_SECRET</code>, and <code class="font-mono">OIDC_AUTH_SECRET</code> to host-local <code class="font-mono">/root/.config/mail/oidc.env</code> (<code class="font-mono">0600</code>), and restart <code class="font-mono">mail-web.service</code>.</p>
-            </div>`,
+      app.all("*", (c) =>
+        c.html(
+          renderNoticePage(
+            "mail · OIDC not configured",
+            html`<p class="text-sm m-0"><strong>OIDC not configured.</strong> Register the <code class="font-mono">mail</code> client in Pocket ID, write <code class="font-mono">OIDC_CLIENT_ID</code>, <code class="font-mono">OIDC_CLIENT_SECRET</code>, and <code class="font-mono">OIDC_AUTH_SECRET</code> to host-local <code class="font-mono">/root/.config/mail/oidc.env</code> (<code class="font-mono">0600</code>), and restart <code class="font-mono">mail-web.service</code>.</p>`,
           ),
-        );
-      });
+          503,
+        ));
       return app;
     }
 
@@ -510,76 +348,106 @@ export const createMailApp = (options: MailWebOptions): Hono => {
     }
   }
 
-  app.get("/", async (c) => {
+  const serveApp = async (c: Context, explicitMessageId?: number): Promise<Response> => {
     const userEmail = await getUserEmail(c, disableAuth);
     const query = c.req.query("q") ?? "";
     const activeCategory = c.req.query("cat") || "all";
+    const window = parseRecencyWindow(c.req.query("win"));
     const page = parsePositiveIntParam(c.req.query("page")) ?? 1;
+    const selectedId = explicitMessageId ?? parsePositiveIntParam(c.req.query("m"));
 
-    const catsRes = reader.listCategories();
-    if (!catsRes.ok) return c.text(`Store error: ${formatStoreError(catsRes.error)}`, 500);
-    if (!catsRes.value) {
-      return c.render(
-        renderShell(
-          userEmail,
-          html`<div class="${TW_CARD}">
-            <p class="text-sm m-0"><strong>Mail index not built yet.</strong> Run <code class="font-mono">mise run mail:index</code> or wait for the next hourly sync.</p>
-          </div>`,
-        ),
-      );
-    }
-
-    const listRes = reader.listMessages({
-      query: query || undefined,
+    const viewRes = queryViewData(store, {
+      query,
       category: activeCategory,
+      window,
       page,
-      pageSize: PAGE_SIZE,
     });
-    if (!listRes.ok) return c.text(`Store error: ${formatStoreError(listRes.error)}`, 500);
-    if (!listRes.value) {
-      return c.render(
-        renderShell(
-          userEmail,
-          html`<div class="${TW_CARD}">
-            <p class="text-sm m-0"><strong>Mail index not built yet.</strong> Run <code class="font-mono">mise run mail:index</code> or wait for the next hourly sync.</p>
-          </div>`,
-        ),
-      );
+    if (!viewRes.ok) return c.text(`Store error: ${viewRes.error}`, 500);
+
+    let selectedMessage: MessageDetail | undefined;
+    if (selectedId !== undefined && viewRes.value.indexReady) {
+      const msgRes = store.getMessage(selectedId);
+      if (!msgRes.ok) return c.text(`Store error: ${formatStoreError(msgRes.error)}`, 500);
+      selectedMessage = msgRes.value;
     }
 
-    return c.render(
-      renderListView({
+    return c.html(
+      renderAppShell({
         userEmail,
-        categories: catsRes.value,
+        indexReady: viewRes.value.indexReady,
+        categories: viewRes.value.categories,
+        list: viewRes.value.list,
         activeCategory,
         query,
-        items: listRes.value.items,
-        total: listRes.value.total,
-        page: listRes.value.page,
-        totalPages: listRes.value.totalPages,
+        window,
+        selectedMessage,
       }),
     );
-  });
+  };
 
-  app.get("/m/:id", async (c) => {
+  app.get("/", (c) => serveApp(c));
+
+  app.get("/m/:id", (c) => {
     const id = parsePositiveIntParam(c.req.param("id"));
     if (id === undefined) return c.text("Not found", 404);
+    return serveApp(c, id);
+  });
 
-    const userEmail = await getUserEmail(c, disableAuth);
-    const msgRes = reader.getMessage(id);
-    if (!msgRes.ok) return c.text(`Store error: ${formatStoreError(msgRes.error)}`, 500);
-    if (!msgRes.value) return c.text("Not found", 404);
+  app.get("/api/messages", (c) => {
+    const query = c.req.query("q") ?? "";
+    const category = c.req.query("cat") || "all";
+    const window = parseRecencyWindow(c.req.query("win"));
+    const page = parsePositiveIntParam(c.req.query("page")) ?? 1;
 
-    const backHref = safeBackHref(c.req.query("back"));
-    const forceText = c.req.query("view") === "text";
-    return c.render(renderDetailView({ userEmail, msg: msgRes.value, backHref, forceText }));
+    const viewRes = queryViewData(store, { query, category, window, page });
+    if (!viewRes.ok) return c.json({ error: viewRes.error }, 500);
+    return c.json(viewRes.value);
+  });
+
+  app.get("/api/messages/:id", (c) => {
+    const id = parsePositiveIntParam(c.req.param("id"));
+    if (id === undefined) return c.json({ error: "Not found" }, 404);
+
+    const msgRes = store.getMessage(id);
+    if (!msgRes.ok) return c.json({ error: formatStoreError(msgRes.error) }, 500);
+    if (!msgRes.value) return c.json({ error: "Not found" }, 404);
+    return c.json(msgRes.value);
+  });
+
+  app.post("/api/messages/:id/dismiss", async (c) => {
+    const id = parsePositiveIntParam(c.req.param("id"));
+    if (id === undefined) return c.json({ error: "Not found" }, 404);
+
+    const bodyRes = await Evolu.tryAsync(
+      () => c.req.json() as Promise<unknown>,
+      () => "Invalid JSON body",
+    );
+    if (!bodyRes.ok) return c.json({ error: bodyRes.error }, 400);
+
+    const parsed = DismissBodySchema.fromUnknown(bodyRes.value);
+    if (!parsed.ok) return c.json({ error: "Expected { dismissed: boolean }" }, 400);
+
+    const updateRes = store.setDismissed(id, parsed.value.dismissed);
+    if (!updateRes.ok) return c.json({ error: formatStoreError(updateRes.error) }, 500);
+    if (!updateRes.value.found) return c.json({ error: "Not found" }, 404);
+
+    const window = parseRecencyWindow(c.req.query("win"));
+    const catsRes = store.listCategories({ sinceDays: windowToSinceDays(window) });
+    if (!catsRes.ok) return c.json({ error: formatStoreError(catsRes.error) }, 500);
+
+    const payload: DismissApiResponse = {
+      id,
+      dismissedAt: updateRes.value.dismissedAt,
+      categories: catsRes.value ?? [],
+    };
+    return c.json(payload);
   });
 
   app.get("/m/:id/html", async (c) => {
     const id = parsePositiveIntParam(c.req.param("id"));
     if (id === undefined) return c.text("Not found", 404);
 
-    const htmlRes = await reader.getHtmlBody(id);
+    const htmlRes = await store.getHtmlBody(id);
     if (!htmlRes.ok) return c.text(`Store error: ${formatStoreError(htmlRes.error)}`, 500);
     if (!htmlRes.value) return c.text("No HTML body", 404);
 
@@ -599,7 +467,7 @@ export const createMailApp = (options: MailWebOptions): Hono => {
     const partIndex = parseNonNegativeIntParam(c.req.param("partIndex"));
     if (id === undefined || partIndex === undefined) return c.text("Not found", 404);
 
-    const attRes = await reader.getAttachment(id, partIndex);
+    const attRes = await store.getAttachment(id, partIndex);
     if (!attRes.ok) return c.text(`Store error: ${formatStoreError(attRes.error)}`, 500);
     if (!attRes.value) return c.text("Attachment not found", 404);
 
@@ -625,10 +493,10 @@ if (import.meta.main) {
   const hostname = Deno.env.get("HOST") ?? "127.0.0.1";
   const maildirPath = Deno.env.get("MAIL_DIR") ?? "/root/.local/share/mail/maildir";
   const dbPath = Deno.env.get("MAIL_INDEX_DB") ?? "/root/.local/share/mail/index/index.sqlite";
-  const reader = createMailReader({ maildirPath, dbPath });
+  const store = createMailStore({ maildirPath, dbPath });
   const oidc = loadOidcConfigFromEnv();
 
-  const app = createMailApp({ reader, oidc });
+  const app = createMailApp({ store, oidc });
   console.log(
     `mail-web: listening on http://${hostname}:${port} (oidc=${oidc ? "enabled" : "unconfigured"})`,
   );

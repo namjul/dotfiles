@@ -172,7 +172,39 @@ Deno.test("MailStore indexes, searches, reads HTML/attachments, classifies, and 
     Evolu.assertOk(detailRes);
     Evolu.assert(detailRes.value?.classificationJson === '{"category":{"choice":"personal"}}', "classificationJson mismatch");
 
-    // Atomic rebuild succeeds and the pre-existing reader seamlessly sees the rebuilt DB.
+    // Recency window filters both counts and message lists.
+    const dec20Ms = Date.parse("2026-12-20T00:00:00Z");
+    const jan2027Ms = Date.parse("2027-01-25T00:00:00Z");
+    const recent7 = reader.listMessages({ sinceDays: 7, nowMs: dec20Ms, page: 1, pageSize: 20 });
+    Evolu.assertOk(recent7);
+    Evolu.assert(recent7.value?.total === 2, "both Dec 18 messages should fall within 7d of Dec 20");
+    const stale30 = reader.listMessages({ sinceDays: 30, nowMs: jan2027Ms, page: 1, pageSize: 20 });
+    Evolu.assertOk(stale30);
+    Evolu.assert(stale30.value?.total === 0, "Dec 18 messages should fall outside 30d of Jan 25");
+    const staleCats = reader.listCategories({ sinceDays: 30, nowMs: jan2027Ms });
+    Evolu.assertOk(staleCats);
+    Evolu.assert(
+      staleCats.value?.find((c) => c.name === "all")?.count === 0,
+      "category counts should respect sinceDays",
+    );
+
+    // Local Done/dismiss removes message from Urgent/Action, surfaces in Done, and remains in All/Personal.
+    const dismissRes = store.setDismissed(newest.id, true, 1700000005000);
+    Evolu.assertOk(dismissRes);
+    Evolu.assert(dismissRes.value.found && dismissRes.value.dismissedAt === 1700000005000, "dismiss should return timestamp");
+
+    const catsAfterDismiss = reader.listCategories();
+    Evolu.assertOk(catsAfterDismiss);
+    const dimMap = new Map(catsAfterDismiss.value!.map((c) => [c.name, c.count]));
+    Evolu.assert(!dimMap.has("urgent") && !dimMap.has("action"), "dismissed item must leave Urgent and Action");
+    Evolu.assert(dimMap.get("done") === 1, "dismissed item must appear in Done");
+    Evolu.assert(dimMap.get("personal") === 1 && dimMap.get("all") === 2, "dismissed item stays in archive categories");
+
+    const doneList = reader.listMessages({ category: "done", page: 1, pageSize: 20 });
+    Evolu.assertOk(doneList);
+    Evolu.assert(doneList.value?.total === 1 && doneList.value.items[0]?.dismissedAt === 1700000005000, "done list mismatch");
+
+    // Atomic rebuild preserves both dismissed_at and classification fields across the swap.
     const rebuiltRes = await run(store.rebuildIndex({ quiet: true }));
     Evolu.assertOk(rebuiltRes);
     Evolu.assert(rebuiltRes.value.indexed === 2 && rebuiltRes.value.total === 2, "rebuild count mismatch");
@@ -180,6 +212,25 @@ Deno.test("MailStore indexes, searches, reads HTML/attachments, classifies, and 
     const afterRebuild = reader.getIndexStatus();
     Evolu.assertOk(afterRebuild);
     Evolu.assert(afterRebuild.value.ready === true && afterRebuild.value.indexed === 2, "reader should survive rebuild");
+
+    const rebuiltDone = reader.listMessages({ category: "done", page: 1, pageSize: 20 });
+    Evolu.assertOk(rebuiltDone);
+    Evolu.assert(
+      rebuiltDone.value?.total === 1 &&
+        rebuiltDone.value.items[0]?.category === "personal" &&
+        rebuiltDone.value.items[0]?.dismissedAt === 1700000005000,
+      "rebuild must preserve dismissed_at and classifications",
+    );
+
+    // Undo dismiss restores message back into Urgent/Action.
+    const rebuiltId = rebuiltDone.value.items[0]!.id;
+    const undoRes = store.setDismissed(rebuiltId, false);
+    Evolu.assertOk(undoRes);
+    Evolu.assert(undoRes.value.found && undoRes.value.dismissedAt === undefined, "undo should clear dismissedAt");
+
+    const urgentRestored = reader.listMessages({ category: "urgent", page: 1, pageSize: 20 });
+    Evolu.assertOk(urgentRestored);
+    Evolu.assert(urgentRestored.value?.total === 1, "undone message must return to Urgent");
   } finally {
     Deno.removeSync(tmp, { recursive: true });
   }

@@ -104,6 +104,11 @@ source = "web.ts"
 mode = "0700"
 notify = ["mail-web"]
 
+[bootstrap.files."/root/.config/mail/client.tsx"]
+source = "client.tsx"
+mode = "0600"
+notify = ["mail-web"]
+
 [bootstrap.files."/root/.config/mail/run.sh"]
 source = "run.sh"
 mode = "0700"

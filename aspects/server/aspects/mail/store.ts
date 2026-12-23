@@ -53,6 +53,7 @@ export interface MessageSummary {
   readonly needsAction: boolean;
   readonly urgency: UrgencyLevel | undefined;
   readonly needsReview: boolean;
+  readonly dismissedAt: number | undefined;
 }
 
 export interface AttachmentRecord {
@@ -89,11 +90,23 @@ export interface CategoryCount {
   readonly count: number;
 }
 
+export interface ListCategoriesOptions {
+  readonly sinceDays?: number | undefined;
+  readonly nowMs?: number | undefined;
+}
+
 export interface ListMessagesOptions {
   readonly query?: string | undefined;
   readonly category?: string | undefined;
+  readonly sinceDays?: number | undefined;
+  readonly nowMs?: number | undefined;
   readonly page: number;
   readonly pageSize: number;
+}
+
+export interface DismissResult {
+  readonly found: boolean;
+  readonly dismissedAt: number | undefined;
 }
 
 export interface ListMessagesResult {
@@ -150,7 +163,9 @@ export interface ListClassificationCandidatesOptions {
 
 export interface MailReader {
   readonly getIndexStatus: () => Evolu.Result<IndexStatus, StoreError>;
-  readonly listCategories: () => Evolu.Result<ReadonlyArray<CategoryCount> | undefined, StoreError>;
+  readonly listCategories: (
+    options?: ListCategoriesOptions,
+  ) => Evolu.Result<ReadonlyArray<CategoryCount> | undefined, StoreError>;
   readonly listMessages: (
     options: ListMessagesOptions,
   ) => Evolu.Result<ListMessagesResult | undefined, StoreError>;
@@ -162,7 +177,15 @@ export interface MailReader {
   ) => Promise<Evolu.Result<AttachmentPayload | undefined, StoreError>>;
 }
 
-export interface MailStore extends MailReader {
+export interface MailWebStore extends MailReader {
+  readonly setDismissed: (
+    id: number,
+    dismissed: boolean,
+    nowMs?: number,
+  ) => Evolu.Result<DismissResult, StoreError>;
+}
+
+export interface MailStore extends MailWebStore {
   readonly indexNew: (options?: IndexRunOptions) => Evolu.Task<IndexStats, StoreError>;
   readonly rebuildIndex: (options?: IndexRunOptions) => Evolu.Task<IndexStats, StoreError>;
   readonly listCandidatesForClassification: (
@@ -247,6 +270,7 @@ interface RawMessageRow {
   readonly needs_action?: number | null;
   readonly urgency?: string | null;
   readonly needs_review?: number | null;
+  readonly dismissed_at?: number | null;
 }
 
 interface RawDetailRow extends RawMessageRow {
@@ -297,6 +321,7 @@ CREATE TABLE IF NOT EXISTS messages (
   needs_review INTEGER NOT NULL DEFAULT 0,
   classification_json TEXT,
   classified_at INTEGER,
+  dismissed_at INTEGER,
   indexed_at INTEGER NOT NULL
 );
 
@@ -352,6 +377,7 @@ const MIGRATION_COLUMNS: ReadonlyArray<readonly [string, string]> = [
   ["needs_action", "INTEGER NOT NULL DEFAULT 0"],
   ["urgency", "TEXT"],
   ["needs_review", "INTEGER NOT NULL DEFAULT 0"],
+  ["dismissed_at", "INTEGER"],
 ];
 
 const getMessageColumns = (db: DatabaseSync): ReadonlySet<string> => {
@@ -370,6 +396,9 @@ const ensureMigrations = (db: DatabaseSync): void => {
   }
   db.exec(
     "CREATE INDEX IF NOT EXISTS idx_messages_triage ON messages(urgency, needs_action, needs_review, date_ms DESC, id DESC);",
+  );
+  db.exec(
+    "CREATE INDEX IF NOT EXISTS idx_messages_dismissed ON messages(dismissed_at DESC, id DESC);",
   );
 };
 
@@ -590,6 +619,7 @@ const mapSummary = (row: RawMessageRow): MessageSummary => ({
   needsAction: (row.needs_action ?? 0) !== 0,
   urgency: parseUrgency(row.urgency),
   needsReview: (row.needs_review ?? 0) !== 0,
+  dismissedAt: row.dismissed_at ?? undefined,
 });
 
 const insertMessageRow = (db: DatabaseSync, msg: InsertMessageInput): number => {
@@ -652,16 +682,22 @@ const queryMessageCount = (db: DatabaseSync): number => {
 };
 
 const queryMessageDetail = (db: DatabaseSync, id: number): MessageDetail | undefined => {
-  const hasTriage = getMessageColumns(db).has("needs_review");
-  const triageCols = hasTriage
-    ? ", list_id, list_unsubscribe, direct_to_you, needs_action, urgency, needs_review"
-    : "";
+  const cols = getMessageColumns(db);
+  const hasTriage = cols.has("needs_review");
+  const hasDismissed = cols.has("dismissed_at");
+  const extraCols = [
+    hasTriage ? "list_id, list_unsubscribe, direct_to_you, needs_action, urgency, needs_review" : "",
+    hasDismissed ? "dismissed_at" : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const extraSelect = extraCols ? `, ${extraCols}` : "";
   const row = db
     .prepare(
       `SELECT id, filename, message_id, in_reply_to, references_hdr,
               from_name, from_address, to_text, subject, date_ms,
               snippet, body_text, has_html, attachment_count, size_bytes,
-              category, classification_json, classified_at${triageCols}
+              category, classification_json, classified_at${extraSelect}
        FROM messages
        WHERE id = ?`,
     )
@@ -806,6 +842,46 @@ const removeIfExists = (filePath: string): void => {
   }
 };
 
+interface PreservedMessageState {
+  readonly filename: string;
+  readonly category: string | null;
+  readonly direct_to_you: number | null;
+  readonly needs_action: number;
+  readonly urgency: string | null;
+  readonly needs_review: number;
+  readonly classification_json: string | null;
+  readonly classified_at: number | null;
+  readonly dismissed_at: number | null;
+}
+
+const snapshotPreservedState = (
+  dbPath: string,
+): Evolu.Result<ReadonlyArray<PreservedMessageState>, StoreError> => {
+  const res = withReadDb(dbPath, "snapshot_preserved_state", (db) => {
+    const cols = getMessageColumns(db);
+    const hasTriage = cols.has("needs_review");
+    const hasDismissed = cols.has("dismissed_at");
+    const directExpr = hasTriage ? "direct_to_you" : "NULL AS direct_to_you";
+    const actionExpr = hasTriage ? "needs_action" : "0 AS needs_action";
+    const urgencyExpr = hasTriage ? "urgency" : "NULL AS urgency";
+    const reviewExpr = hasTriage ? "needs_review" : "0 AS needs_review";
+    const dismissedExpr = hasDismissed ? "dismissed_at" : "NULL AS dismissed_at";
+    const whereClause = hasDismissed
+      ? "WHERE classified_at IS NOT NULL OR dismissed_at IS NOT NULL"
+      : "WHERE classified_at IS NOT NULL";
+    return db
+      .prepare(
+        `SELECT filename, category, ${directExpr}, ${actionExpr}, ${urgencyExpr},
+                ${reviewExpr}, classification_json, classified_at, ${dismissedExpr}
+         FROM messages
+         ${whereClause}`,
+      )
+      .all() as unknown as ReadonlyArray<PreservedMessageState>;
+  });
+  if (!res.ok) return res;
+  return Evolu.ok(res.value ?? []);
+};
+
 const runIndexing = (
   location: MailStoreLocation,
   rebuild: boolean,
@@ -814,6 +890,14 @@ const runIndexing = (
 async () => {
   const { maildirPath, dbPath } = location;
   const quiet = options?.quiet === true;
+
+  // Preserve user dismissals and paid classifications across atomic full rebuilds.
+  let preservedState: ReadonlyArray<PreservedMessageState> = [];
+  if (rebuild) {
+    const snapRes = snapshotPreservedState(dbPath);
+    if (!snapRes.ok) return snapRes;
+    preservedState = snapRes.value;
+  }
 
   const prepRes = Evolu.trySync(
     () => {
@@ -936,6 +1020,47 @@ async () => {
       }
     }
 
+    if (rebuild && preservedState.length > 0) {
+      const restoreRes = Evolu.trySync(
+        () => {
+          const updateStmt = db.raw.prepare(
+            `UPDATE messages
+             SET category = ?,
+                 direct_to_you = ?,
+                 needs_action = ?,
+                 urgency = ?,
+                 needs_review = ?,
+                 classification_json = ?,
+                 classified_at = ?,
+                 dismissed_at = ?
+             WHERE filename = ?`,
+          );
+          db.raw.exec("BEGIN IMMEDIATE");
+          try {
+            for (const row of preservedState) {
+              updateStmt.run(
+                row.category,
+                row.direct_to_you,
+                row.needs_action,
+                row.urgency,
+                row.needs_review,
+                row.classification_json,
+                row.classified_at,
+                row.dismissed_at,
+                row.filename,
+              );
+            }
+            db.raw.exec("COMMIT");
+          } catch (err) {
+            db.raw.exec("ROLLBACK");
+            throw err;
+          }
+        },
+        (cause) => dbError("restore_preserved_state", cause),
+      );
+      if (!restoreRes.ok) return restoreRes;
+    }
+
     total = queryMessageCount(db.raw);
     if (rebuild) {
       db.raw.exec("PRAGMA wal_checkpoint(TRUNCATE);");
@@ -982,44 +1107,68 @@ export const createMailReader = (location: MailStoreLocation): MailReader => {
       });
     },
 
-    listCategories: (): Evolu.Result<ReadonlyArray<CategoryCount> | undefined, StoreError> =>
+    listCategories: (
+      options?: ListCategoriesOptions,
+    ): Evolu.Result<ReadonlyArray<CategoryCount> | undefined, StoreError> =>
       withReadDb(dbPath, "list_categories", (db) => {
-        const hasTriage = getMessageColumns(db).has("needs_review");
-        const total = queryMessageCount(db);
-        const categories: Array<CategoryCount> = [{ name: "all", count: total }];
+        const cols = getMessageColumns(db);
+        const hasTriage = cols.has("needs_review");
+        const hasDismissed = cols.has("dismissed_at");
+        const cutoffMs = options?.sinceDays !== undefined && options.sinceDays > 0
+          ? (options.nowMs ?? Date.now()) - options.sinceDays * 86_400_000
+          : undefined;
+        const dateFilter = cutoffMs !== undefined ? "date_ms >= ?" : "";
+        const dateParams: ReadonlyArray<SQLInputValue> = cutoffMs !== undefined ? [cutoffMs] : [];
+        const andDate = dateFilter ? ` AND ${dateFilter}` : "";
+        const whereDate = dateFilter ? `WHERE ${dateFilter}` : "";
+        const activeFilter = hasDismissed ? " AND dismissed_at IS NULL" : "";
+
+        const totalRow = db
+          .prepare(`SELECT COUNT(*) AS n FROM messages ${whereDate}`)
+          .get(...dateParams) as { readonly n: number };
+        const categories: Array<CategoryCount> = [{ name: "all", count: totalRow.n }];
 
         if (hasTriage) {
           const urgentRow = db
-            .prepare("SELECT COUNT(*) AS n FROM messages WHERE urgency IN ('high', 'low')")
-            .get() as { readonly n: number };
+            .prepare(
+              `SELECT COUNT(*) AS n FROM messages WHERE urgency IN ('high', 'low')${activeFilter}${andDate}`,
+            )
+            .get(...dateParams) as { readonly n: number };
           const actionRow = db
-            .prepare("SELECT COUNT(*) AS n FROM messages WHERE needs_action = 1")
-            .get() as { readonly n: number };
+            .prepare(`SELECT COUNT(*) AS n FROM messages WHERE needs_action = 1${activeFilter}${andDate}`)
+            .get(...dateParams) as { readonly n: number };
           const reviewRow = db
-            .prepare("SELECT COUNT(*) AS n FROM messages WHERE needs_review = 1")
-            .get() as { readonly n: number };
+            .prepare(`SELECT COUNT(*) AS n FROM messages WHERE needs_review = 1${activeFilter}${andDate}`)
+            .get(...dateParams) as { readonly n: number };
           if (urgentRow.n > 0) categories.push({ name: "urgent", count: urgentRow.n });
           if (actionRow.n > 0) categories.push({ name: "action", count: actionRow.n });
           if (reviewRow.n > 0) categories.push({ name: "review", count: reviewRow.n });
+        }
+
+        if (hasDismissed) {
+          const doneRow = db
+            .prepare(`SELECT COUNT(*) AS n FROM messages WHERE dismissed_at IS NOT NULL${andDate}`)
+            .get(...dateParams) as { readonly n: number };
+          if (doneRow.n > 0) categories.push({ name: "done", count: doneRow.n });
         }
 
         const groupedRows = db
           .prepare(
             `SELECT category AS name, COUNT(*) AS n
              FROM messages
-             WHERE category IS NOT NULL
+             WHERE category IS NOT NULL${andDate}
              GROUP BY category
              ORDER BY n DESC, name ASC`,
           )
-          .all() as unknown as ReadonlyArray<{ readonly name: string; readonly n: number }>;
+          .all(...dateParams) as unknown as ReadonlyArray<{ readonly name: string; readonly n: number }>;
 
         for (const row of groupedRows) {
           categories.push({ name: row.name, count: row.n });
         }
 
         const unclassifiedRow = db
-          .prepare("SELECT COUNT(*) AS n FROM messages WHERE classified_at IS NULL")
-          .get() as { readonly n: number };
+          .prepare(`SELECT COUNT(*) AS n FROM messages WHERE classified_at IS NULL${andDate}`)
+          .get(...dateParams) as { readonly n: number };
         categories.push({ name: "unclassified", count: unclassifiedRow.n });
         return categories;
       }),
@@ -1028,13 +1177,18 @@ export const createMailReader = (location: MailStoreLocation): MailReader => {
       options: ListMessagesOptions,
     ): Evolu.Result<ListMessagesResult | undefined, StoreError> =>
       withReadDb(dbPath, "list_messages", (db) => {
-        const hasTriage = getMessageColumns(db).has("needs_review");
+        const cols = getMessageColumns(db);
+        const hasTriage = cols.has("needs_review");
+        const hasDismissed = cols.has("dismissed_at");
         const pageSize = Math.max(1, Math.min(options.pageSize, 100));
         const page = Math.max(1, options.page);
         const offset = (page - 1) * pageSize;
         const ftsQuery = options.query ? buildFtsQuery(options.query) : undefined;
         const category = options.category && options.category !== "all"
           ? options.category
+          : undefined;
+        const cutoffMs = options.sinceDays !== undefined && options.sinceDays > 0
+          ? (options.nowMs ?? Date.now()) - options.sinceDays * 86_400_000
           : undefined;
 
         const whereParts: Array<string> = [];
@@ -1047,19 +1201,32 @@ export const createMailReader = (location: MailStoreLocation): MailReader => {
           params.push(ftsQuery);
         }
 
+        if (cutoffMs !== undefined) {
+          whereParts.push("m.date_ms >= ?");
+          params.push(cutoffMs);
+        }
+
         let orderClause = "ORDER BY m.date_ms DESC, m.id DESC";
         if (category === "unclassified") {
           whereParts.push("m.classified_at IS NULL");
+        } else if (category === "done") {
+          whereParts.push(hasDismissed ? "m.dismissed_at IS NOT NULL" : "1 = 0");
+          if (hasDismissed) {
+            orderClause = "ORDER BY m.dismissed_at DESC, m.id DESC";
+          }
         } else if (category === "urgent") {
           whereParts.push(hasTriage ? "m.urgency IN ('high', 'low')" : "1 = 0");
+          if (hasDismissed) whereParts.push("m.dismissed_at IS NULL");
           if (hasTriage) {
             orderClause =
               "ORDER BY CASE m.urgency WHEN 'high' THEN 0 ELSE 1 END, m.date_ms DESC, m.id DESC";
           }
         } else if (category === "action") {
           whereParts.push(hasTriage ? "m.needs_action = 1" : "1 = 0");
+          if (hasDismissed) whereParts.push("m.dismissed_at IS NULL");
         } else if (category === "review") {
           whereParts.push(hasTriage ? "m.needs_review = 1" : "1 = 0");
+          if (hasDismissed) whereParts.push("m.dismissed_at IS NULL");
         } else if (category !== undefined) {
           whereParts.push("m.category = ?");
           params.push(category);
@@ -1073,14 +1240,18 @@ export const createMailReader = (location: MailStoreLocation): MailReader => {
         const total = countRow.n;
         const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
-        const triageCols = hasTriage
-          ? ", m.direct_to_you, m.needs_action, m.urgency, m.needs_review"
-          : "";
+        const extraCols = [
+          hasTriage ? "m.direct_to_you, m.needs_action, m.urgency, m.needs_review" : "",
+          hasDismissed ? "m.dismissed_at" : "",
+        ]
+          .filter(Boolean)
+          .join(", ");
+        const extraSelect = extraCols ? `, ${extraCols}` : "";
         const rows = db
           .prepare(
             `SELECT m.id, m.filename, m.from_name, m.from_address, m.to_text,
                     m.subject, m.date_ms, m.snippet, m.has_html, m.attachment_count,
-                    m.size_bytes, m.category${triageCols}
+                    m.size_bytes, m.category${extraSelect}
              ${fromClause}
              ${whereSql}
              ${orderClause}
@@ -1137,6 +1308,27 @@ export const createMailStore = (location: MailStoreLocation): MailStore => {
 
   return {
     ...reader,
+
+    setDismissed: (
+      id: number,
+      dismissed: boolean,
+      nowMs?: number,
+    ): Evolu.Result<DismissResult, StoreError> => {
+      const dbRes = openWriteDb(location.dbPath);
+      if (!dbRes.ok) return dbRes;
+
+      using db = dbRes.value;
+      return Evolu.trySync(
+        () => {
+          const ts = dismissed ? (nowMs ?? Date.now()) : null;
+          const res = db.raw
+            .prepare("UPDATE messages SET dismissed_at = ? WHERE id = ?")
+            .run(ts, id);
+          return { found: res.changes > 0, dismissedAt: ts ?? undefined };
+        },
+        (cause) => dbError("set_dismissed", cause),
+      );
+    },
 
     indexNew: (options?: IndexRunOptions): Evolu.Task<IndexStats, StoreError> =>
       runIndexing(location, false, options),
