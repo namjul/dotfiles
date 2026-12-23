@@ -1,7 +1,11 @@
 {
   "imports": {
     "@evolu/common": "npm:@evolu/common@8.30.0",
-    "imapflow": "npm:imapflow@2.15.1"
+    "@hono/oidc-auth": "npm:@hono/oidc-auth@1.10.1",
+    "@tailwindcss/browser": "npm:@tailwindcss/browser@4.3.5",
+    "hono": "npm:hono@4.13.27",
+    "imapflow": "npm:imapflow@2.15.1",
+    "postal-mime": "npm:postal-mime@4.3.0"
   },
   "compilerOptions": {
     "strict": true,

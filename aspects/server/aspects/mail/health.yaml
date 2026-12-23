@@ -1,3 +1,11 @@
+endpoints:
+  - name: mail-web
+    group: homelab
+    url: "https://mail.{{ vars.DNS_DOMAIN }}/healthz"
+    interval: 60s
+    conditions:
+      - "[STATUS] == 200"
+
 external-endpoints:
   - name: mail
     group: homelab

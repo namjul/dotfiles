@@ -43,7 +43,7 @@ Deploy is bootstrap-only from the laptop via `mise run converge` (`mise bootstra
 | `smarthome` | Zigbee2MQTT, Mosquitto MQTT, studio light page | `aspects/smarthome/CONTEXT.md` |
 | `opencloud` | Personal file sync and sharing | `aspects/opencloud/CONTEXT.md` |
 | `pocketid` | OpenID Connect provider | `aspects/pocketid/CONTEXT.md` |
-| `mail` | Hourly append-only Gmail Maildir backup | `aspects/mail/CONTEXT.md` |
+| `mail` | Hourly append-only Gmail backup, SQLite index, and read-only web UI (`mail.homelab.xyz`) | `aspects/mail/CONTEXT.md` |
 | `renovate` | Daily local Renovate dependency dashboard | `aspects/renovate/CONTEXT.md` |
 | `ollama` | Local CPU-capped Ollama inference service | `aspects/ollama/CONTEXT.md` |
 | `index` | Aspect index (Glance) at `https://homelab.xyz` | `aspects/index/CONTEXT.md` |

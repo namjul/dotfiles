@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Show homelab Maildir message count, disk usage, UID state, and recent mail.service logs"
+#MISE description="Show homelab Maildir message count, indexed count, disk usage, UID state, and recent mail.service logs"
 set -euo pipefail
 
 ssh root@$SERVER 'bash -s' <<'REMOTE'
@@ -14,6 +14,13 @@ size="$(du -sh "${MAIL_DIR}" 2>/dev/null | awk "{print \$1}")"
 echo "Maildir:  ${MAIL_DIR}"
 echo "Messages: ${count}"
 echo "Disk:     ${size}"
+if [ -f "${MAIL_INDEX_DB}" ]; then
+  idx_size="$(du -sh "${MAIL_INDEX_DB}" 2>/dev/null | awk "{print \$1}")"
+  idx_count="$(python3 -c 'import sqlite3, os; c=sqlite3.connect(os.environ["MAIL_INDEX_DB"]); print(c.execute("SELECT COUNT(*) FROM messages").fetchone()[0])' 2>/dev/null || echo "?")"
+  echo "Indexed:  ${idx_count} (${idx_size})"
+else
+  echo "Indexed:  not built yet"
+fi
 if [ -f "${MAIL_STATE_DIR}/gmail.json" ]; then
   echo
   cat "${MAIL_STATE_DIR}/gmail.json"

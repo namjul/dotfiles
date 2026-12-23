@@ -33,6 +33,7 @@ Users, groups, and OIDC clients live in Pocket ID's SQLite database under `$XDG_
    - **Actual Budget**: confidential client, callback URL `https://budget.homelab.xyz/openid/callback`. Configure in Actual's UI under **Settings -> OpenID** (issuer `https://auth.homelab.xyz`).
    - **SilverBullet**: confidential client, callback URL `https://silverbullet.homelab.xyz/.auth/central/oidc/callback`. Configure in SilverBullet's Dashboard (`/.dashboard`, issuer `https://auth.homelab.xyz`).
    - **Nogon**: confidential client, callback URL `https://nogon.homelab.xyz/api/oauth/callback?provider=oidc`. Put `NOGON__SERVER__OAUTH__OIDC__CLIENT_ID` and `NOGON__SERVER__OAUTH__OIDC__CLIENT_SECRET` in host-local `/root/.config/nogon/secrets.env` (`0600`), then run `mise run converge`.
+   - **Mail**: confidential client, callback URL `https://mail.homelab.xyz/callback`. Put `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, and a random `OIDC_AUTH_SECRET` in host-local `/root/.config/mail/oidc.env` (`0600`), then restart `mail-web.service`.
 
 ## Verify
 

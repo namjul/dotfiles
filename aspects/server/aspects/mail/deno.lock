@@ -2,7 +2,11 @@
   "version": "5",
   "specifiers": {
     "npm:@evolu/common@8.30.0": "8.30.0",
-    "npm:imapflow@2.15.1": "2.15.1"
+    "npm:@hono/oidc-auth@1.10.1": "1.10.1_hono@4.13.27",
+    "npm:@tailwindcss/browser@4.3.5": "4.3.5",
+    "npm:hono@4.13.27": "4.13.27",
+    "npm:imapflow@2.15.1": "2.15.1",
+    "npm:postal-mime@4.3.0": "4.3.0"
   },
   "npm": {
     "@evolu/common@8.30.0": {
@@ -13,6 +17,13 @@
         "@scure/bip39",
         "kysely",
         "random"
+      ]
+    },
+    "@hono/oidc-auth@1.10.1_hono@4.13.27": {
+      "integrity": "sha512-IBtnFFiZghVGhESDunIyw259F+n7zQRF+xb3sE+8W9UotWZLLTyR0O3aFSSRQukNEbGdBNHFqqcQVQ75vuNdtg==",
+      "dependencies": [
+        "hono",
+        "oauth4webapi"
       ]
     },
     "@noble/ciphers@2.4.0": {
@@ -30,6 +41,9 @@
         "@noble/hashes"
       ]
     },
+    "@tailwindcss/browser@4.3.5": {
+      "integrity": "sha512-jm+efl1BzNaCMLSd1gSApQjaXYbuiwUtJLVPA2JVEZqN1MluOlZLR2LVnWvokY9B6Di1uJKq4SGMS/rupr0kbg=="
+    },
     "@zone-eu/mailsplit@5.4.32": {
       "integrity": "sha512-rgc7rw0RKULHxjPA5Y6wObazknb9vWAPmx2+wkF5WiDcQ8NIQHLcLyJ0lNYL4NeSiAc8LRngrJougu4T5BneFg==",
       "dependencies": [
@@ -43,6 +57,9 @@
     },
     "encoding-japanese@2.5.0": {
       "integrity": "sha512-5TKhaMWTUF777NQ16OrAkJFuEd1uOnEBw8ODeXFTc/Y9csZZQ6/jiIS5r4aFuzfowu9gLGrE51zqI2H0dLwlmg=="
+    },
+    "hono@4.13.27": {
+      "integrity": "sha512-5C6wX4P3eIpQpE7bLNu5ED904q9OrKPP4DkXBlu/PAW20332ttTi/bbZF9j5PC60g7jkSxe6BOzkB6XLciq2mQ=="
     },
     "iconv-lite@0.7.3": {
       "integrity": "sha512-IKXpvIzjnC9XTAUbVBcMfGS0EPaIXtW6v+zr+RRp+hqULEpo0owZax6wyRwPOJbWbzjYspQwusTsfVr0ifh4uQ==",
@@ -84,6 +101,9 @@
     "libqp@3.0.2": {
       "integrity": "sha512-24oL5vCMpFd6lGLbD3vPrmcAEGFScDPX9eARY8TXsRVBSde93xP2iG7+8pg5M56Yiu9Uy14hCVN1E+yj5LMtyQ=="
     },
+    "oauth4webapi@3.8.9": {
+      "integrity": "sha512-gyn4jpaxyYFm1epl3mwqc1sFShLjT9eq/63JW+Nvk286Lz6FC72pVv/SyhJHxo+sQiHEcjIHs4TtFKX/+Md07A=="
+    },
     "on-exit-leak-free@2.1.2": {
       "integrity": "sha512-0eJJY6hXLGf1udHwfNftBqH+g73EU4B504nZeKpz1sYRKafAghwxEJunB2O7rDZkL4PGfsMVnTXZ2EjibbqcsA=="
     },
@@ -112,6 +132,9 @@
         "thread-stream"
       ],
       "bin": true
+    },
+    "postal-mime@4.3.0": {
+      "integrity": "sha512-RWFFAuKoC0VT8o13xIEwZSUO96xF3/H0Ig1rZ9hJX/RVU4BTWihTYrSR7zGbZHzIfEJPutFb6ideC7n+w3oA+A=="
     },
     "process-warning@5.1.1": {
       "integrity": "sha512-oCkNVj4OKnKEcocVBcDfiIugN1/cE6rgfT3nCtzeqZPA8+rIxMaQ0xXzIkGP8Gj2qUaP1UR7uhJ1VD8lUCpzCg=="
@@ -163,7 +186,11 @@
   "workspace": {
     "dependencies": [
       "npm:@evolu/common@8.30.0",
-      "npm:imapflow@2.15.1"
+      "npm:@hono/oidc-auth@1.10.1",
+      "npm:@tailwindcss/browser@4.3.5",
+      "npm:hono@4.13.27",
+      "npm:imapflow@2.15.1",
+      "npm:postal-mime@4.3.0"
     ]
   }
 }

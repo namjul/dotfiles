@@ -32,9 +32,18 @@ mode = "2750"
 [bootstrap.directories."/root/.local/share/mail/state"]
 mode = "0700"
 
+[bootstrap.directories."/root/.local/share/mail/index"]
+group = "homelab"
+mode = "2750"
+
+[bootstrap.files."/etc/caddy/conf.d/mail.caddy"]
+source = "caddyfile"
+template = true
+
 [bootstrap.files."/root/.config/mail/env"]
 template = true
 mode = "0600"
+notify = ["mail-web"]
 content = """
 MAIL_GMAIL_USER="{{ vars.MAIL_GMAIL_USER }}"
 MAIL_GMAIL_MAILBOX="{{ vars.MAIL_GMAIL_MAILBOX }}"
@@ -42,22 +51,39 @@ MAIL_MAX_MESSAGES_PER_SESSION="{{ vars.MAIL_MAX_MESSAGES_PER_SESSION }}"
 MAIL_MAX_BYTES_PER_SESSION="{{ vars.MAIL_MAX_BYTES_PER_SESSION }}"
 MAIL_DIR="{{ vars.XDG_DATA_HOME }}/mail/maildir"
 MAIL_STATE_DIR="{{ vars.XDG_DATA_HOME }}/mail/state"
+MAIL_INDEX_DB="{{ vars.XDG_DATA_HOME }}/mail/index/index.sqlite"
 MAIL_PASSWORD_FILE="/root/.config/mail/password"
 GATUS_URL="http://127.0.0.1:8085"
 GATUS_TOKEN_FILE="/root/.config/mail/gatus-token"
+OIDC_ISSUER="https://auth.{{ vars.DNS_DOMAIN }}"
+OIDC_REDIRECT_URI="https://mail.{{ vars.DNS_DOMAIN }}/callback"
+OIDC_AUTH_EXTERNAL_URL="https://mail.{{ vars.DNS_DOMAIN }}"
+OIDC_SCOPES="openid profile email"
 """
 
 [bootstrap.files."/root/.config/mail/deno.json"]
 source = "deno.json"
 mode = "0600"
+notify = ["mail-web"]
 
 [bootstrap.files."/root/.config/mail/deno.lock"]
 source = "deno.lock"
 mode = "0600"
+notify = ["mail-web"]
 
 [bootstrap.files."/root/.config/mail/sync.ts"]
 source = "sync.ts"
 mode = "0700"
+
+[bootstrap.files."/root/.config/mail/store.ts"]
+source = "store.ts"
+mode = "0700"
+notify = ["mail-web"]
+
+[bootstrap.files."/root/.config/mail/web.ts"]
+source = "web.ts"
+mode = "0700"
+notify = ["mail-web"]
 
 [bootstrap.files."/root/.config/mail/run.sh"]
 source = "run.sh"
@@ -73,6 +99,12 @@ source = "mail.timer"
 mode = "0644"
 notify = ["mail.timer"]
 
+[bootstrap.files."/etc/systemd/system/mail-web.service"]
+source = "mail-web.service"
+template = true
+mode = "0644"
+notify = ["mail-web"]
+
 [bootstrap.files."/root/.config/health/config/mail.yaml"]
 source = "health.yaml"
 template = true
@@ -80,6 +112,11 @@ group = "homelab"
 mode = "0640"
 
 [bootstrap.services."mail.timer"]
+state = "running"
+enabled = true
+on_change = "restart"
+
+[bootstrap.services."mail-web"]
 state = "running"
 enabled = true
 on_change = "restart"

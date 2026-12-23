@@ -1,0 +1,22 @@
+[Unit]
+Description=Homelab read-only mail web UI
+After=network-online.target caddy.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/.config/mail
+Environment=HOME=/root
+Environment=HOST=127.0.0.1
+Environment=PORT=8095
+Environment=DENO_CERT={{ vars.XDG_DATA_HOME }}/caddy/pki/authorities/local/root.crt
+EnvironmentFile=-/etc/environment
+EnvironmentFile=/root/.config/mail/env
+EnvironmentFile=-/root/.config/mail/oidc.env
+ExecStart=/root/.local/bin/mise exec deno -- deno run --config=/root/.config/mail/deno.json --allow-net=127.0.0.1:8095,auth.{{ vars.DNS_DOMAIN }} --allow-env --allow-read=/root/.config/mail,{{ vars.XDG_DATA_HOME }}/mail/maildir,{{ vars.XDG_DATA_HOME }}/mail/index,{{ vars.XDG_DATA_HOME }}/caddy/pki/authorities/local/root.crt --allow-write={{ vars.XDG_DATA_HOME }}/mail/index/index.sqlite-shm /root/.config/mail/web.ts
+NoNewPrivileges=yes
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

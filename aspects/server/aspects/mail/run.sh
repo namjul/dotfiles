@@ -84,3 +84,11 @@ MAIL_ERROR_FILE="${err_file}" /root/.local/bin/mise exec deno -- deno run \
   --allow-read="/root/.config/mail,${MAIL_DIR},${MAIL_STATE_DIR},${MAIL_PASSWORD_FILE},${err_file}" \
   --allow-write="${MAIL_DIR},${MAIL_STATE_DIR},${err_file}" \
   /root/.config/mail/sync.ts
+
+step="index"
+MAIL_ERROR_FILE="${err_file}" /root/.local/bin/mise exec deno -- deno run \
+  --config=/root/.config/mail/deno.json \
+  --allow-env \
+  --allow-read="/root/.config/mail,${MAIL_DIR},${XDG_DATA_HOME}/mail/index,${err_file}" \
+  --allow-write="${XDG_DATA_HOME}/mail/index,${err_file}" \
+  /root/.config/mail/store.ts

@@ -1,19 +1,22 @@
 # Mail (homelab)
 
-Hourly append-only Gmail IMAP backup into a local Maildir using a Deno TypeScript retriever (`sync.ts`, `imapflow` + atomic Maildir delivery).
+Hourly append-only Gmail IMAP backup into a local Maildir (`sync.ts`), local Maildir + SQLite FTS5 store & indexer (`store.ts`), and read-only web UI (`web.ts`, served at **`https://mail.homelab.xyz/`** behind Pocket ID OIDC). All three run on Deno TypeScript sharing `deno.json`.
 
-**Append-only guarantee:** `sync.ts` opens the Gmail mailbox with IMAP `EXAMINE` (read-only), reads raw messages via `BODY.PEEK[]`, writes atomically into Maildir (`tmp/` -> `new/`), and checkpoints `uidvalidity` + `last_uid` in `$XDG_DATA_HOME/mail/state/gmail.json` after every message. Deleting messages in Gmail never deletes local Maildir files.
+**Append-only guarantee:** `sync.ts` opens the Gmail mailbox with IMAP `EXAMINE` (read-only), reads raw messages via `BODY.PEEK[]`, writes atomically into Maildir (`tmp/` -> `new/`), and checkpoints `uidvalidity` + `last_uid` in `$XDG_DATA_HOME/mail/state/gmail.json` after every message. Deleting messages in Gmail never deletes local Maildir files. Both `store.ts` and `web.ts` run with read-only Deno permissions on the Maildir.
 
 **Storage:**
-- Maildir: `$XDG_DATA_HOME/mail/maildir/{cur,new,tmp}` (`2750`, group `homelab`) — automatically captured by daily `restic` backups to Synology and readable by future containers in group `homelab`.
+- Maildir: `$XDG_DATA_HOME/mail/maildir/{cur,new,tmp}` (`2750`, group `homelab`) — automatically captured by daily `restic` backups to Synology.
 - UID state (`gmail.json`): `$XDG_DATA_HOME/mail/state` (`0700`) — stored under `$XDG_DATA_HOME` so `restic` snapshots keep Maildir and UID cursor together.
+- SQLite FTS5 index (`index.sqlite`): `$XDG_DATA_HOME/mail/index` (`2750`, group `homelab`) — rebuildable from Maildir (`mise run mail:index --rebuild`) and holds classification columns for future triage rules/models.
 - Config & host-local secrets: `$XDG_CONFIG_HOME/mail/` (`0700`).
 
-**Schedule & pacing:** Systemd timer `mail.timer` triggers `mail.service` hourly (`RandomizedDelaySec=2m`, `Persistent=true`). `run.sh` acquires a non-blocking `flock` lock so overlapping runs exit cleanly. `sync.ts` queries UIDs in bounded 10,000-UID windows (avoiding Gmail's EOF drops on monolithic `FETCH 1:*` scans), retries transient TLS/IMAP drops with bounded backoff from the checkpointed UID, and caps each session at `MAIL_MAX_MESSAGES_PER_SESSION` (`1000`) and `MAIL_MAX_BYTES_PER_SESSION` (`80000000`, ~80 MB — above Gmail's 50 MB max message size, <= 1.92 GB/day across 24 runs to stay under Gmail's ~2.5 GB/day IMAP bandwidth cap during initial backfill). Steady-state runs check `UIDNEXT` and finish in under a second when up to date.
+**Schedule & indexing:** Systemd timer `mail.timer` triggers `mail.service` hourly (`RandomizedDelaySec=2m`, `Persistent=true`). `run.sh` acquires a non-blocking `flock` lock, runs `sync.ts` (bounded 10,000-UID windows, `1000` messages / `80 MB` cap per run, transient reconnect backoff), then runs `store.ts` so newly synced mail is searchable immediately.
 
-**Monitoring:** Gatus external endpoint (`homelab_mail`) deployed to `$XDG_CONFIG_HOME/health/config/mail.yaml` with a `2h` heartbeat interval and an auto-generated host-local bearer token at `/root/.config/mail/gatus-token`. On every run, `run.sh` pushes success or failure to `http://127.0.0.1:8085/api/v1/endpoints/homelab_mail/external`, surfaced by `mise run health`.
+**Web UI (`mail-web.service`):** Hono + `@hono/oidc-auth` listening on `127.0.0.1:8095`, proxied by Caddy at `https://mail.homelab.xyz/` (bound to `DNS_SERVER_IP`, internal TLS). Authenticates against Pocket ID (`https://auth.homelab.xyz`), trusting Caddy's internal root CA via `DENO_CERT`. HTML email bodies render inside `<iframe sandbox="">` with strict CSP (`default-src 'none'; img-src data:; style-src 'unsafe-inline'`); attachments stream on demand from raw Maildir files.
 
-**Configuration:** Edit `MAIL_GMAIL_USER`, `MAIL_GMAIL_MAILBOX`, or session limits in `mise.toml`, then run `mise run converge`. The Gmail App Password is stored sops-encrypted in `aspects/server/secrets/mail.yml` and pushed to `/root/.config/mail/password` (`0600`) by `mise run mail:push-secrets`.
+**Monitoring:** `$XDG_CONFIG_HOME/health/config/mail.yaml` defines both the `mail` external sync heartbeat (`2h` interval, pushed by `run.sh`) and the `mail-web` HTTPS probe (`https://mail.homelab.xyz/healthz`, `200`).
+
+**Configuration:** Edit `MAIL_GMAIL_USER`, `MAIL_GMAIL_MAILBOX`, or session limits in `mise.toml`, then run `mise run converge`. Gmail credentials live in sops-encrypted `aspects/server/secrets/mail.yml` (`mail:set-secret` / `mail:push-secrets`). Pocket ID OIDC credentials stay host-local in `/root/.config/mail/oidc.env` (`0600`, covered by daily `restic` backups of `/root/.config`).
 
 ## Deploy & initialize
 
@@ -22,24 +25,46 @@ cd aspects/server
 mise run mail:set-secret     # once: encrypts Gmail App Password into secrets/mail.yml (commit it)
 mise run converge
 ssh root@$SERVER 'docker restart health'
-mise run mail:push-secrets   # decrypts secrets/mail.yml and installs /root/.config/mail/password
-mise run mail:list-folders   # verify exact Gmail All Mail folder name (update MAIL_GMAIL_MAILBOX if localized)
-mise run mail:run            # trigger first batch and print journal output
-mise run mail:status         # inspect Maildir message count, UID state, and disk usage
+mise run mail:push-secrets   # installs /root/.config/mail/password
+mise run mail:list-folders   # verify exact Gmail All Mail folder name
+mise run mail:run            # trigger sync + incremental index
+mise run mail:index          # run standalone index catch-up (pass --rebuild to rebuild from scratch)
+mise run mail:status         # inspect Maildir count, indexed count, UID state, and disk usage
 mise run health
+```
+
+## Pocket ID OIDC setup (host-local)
+
+1. In Pocket ID (`https://auth.homelab.xyz`), create a confidential OIDC client named `mail` with callback URL `https://mail.homelab.xyz/callback` (optionally restrict **Allowed User Groups** to `admins`).
+2. On the Pi (`ssh root@$SERVER`), write `/root/.config/mail/oidc.env` (`0600`) and restart `mail-web.service` (`/root/.config/mail/env` already supplies `OIDC_ISSUER`, `OIDC_REDIRECT_URI`, `OIDC_AUTH_EXTERNAL_URL`, and `OIDC_SCOPES`):
+
+```bash
+install -d -m 700 /root/.config/mail
+(
+  umask 077
+  cat > /root/.config/mail/oidc.env <<EOF
+OIDC_CLIENT_ID=<client-id>
+OIDC_CLIENT_SECRET=<client-secret>
+OIDC_AUTH_SECRET=$(od -An -tx1 -N 32 /dev/urandom | tr -dc a-f0-9)
+EOF
+)
+systemctl restart mail-web.service
 ```
 
 ## Operations
 
 ```bash
-mise run mail:run            # trigger an immediate sync via systemd
-mise run mail:status         # show Maildir message count, disk usage, UID state, and recent logs
+mise run mail:run            # trigger an immediate sync + index via systemd
+mise run mail:index          # run incremental SQLite indexing (--rebuild for full rebuild)
+mise run mail:status         # show Maildir count, indexed count, disk usage, UID state, and recent logs
 mise run mail:list-folders   # list IMAP folders exposed by Gmail and verify selected mailbox
 mise run aspect:logs mail    # follow mail.service logs
+mise run aspect:logs mail-web # follow mail-web.service logs
 ```
 
 ## Related
 
 - Server routing: `aspects/server/CONTEXT.md`
+- Pocket ID OIDC clients: `aspects/server/aspects/pocketid/CONTEXT.md`
 - Daily Synology backups: `aspects/server/aspects/backup/CONTEXT.md`
 - Health monitoring: `aspects/server/aspects/health/CONTEXT.md`

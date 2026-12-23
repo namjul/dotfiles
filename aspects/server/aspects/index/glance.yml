@@ -40,6 +40,9 @@ pages:
                   - title: "health"
                     url: "https://health.homelab.xyz/"
                     same-tab: true
+                  - title: "mail"
+                    url: "https://mail.homelab.xyz/"
+                    same-tab: true
                   - title: "nogon"
                     url: "https://nogon.homelab.xyz/"
                     same-tab: true
