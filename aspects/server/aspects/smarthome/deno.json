@@ -1,16 +1,19 @@
 {
+  "unstable": ["bundle"],
   "imports": {
     "@evolu/common": "npm:@evolu/common@8.30.0",
     "@marcbachmann/cel-js": "npm:@marcbachmann/cel-js@8.0.0",
     "@std/yaml": "jsr:@std/yaml@1.2.0",
     "@tailwindcss/browser": "npm:@tailwindcss/browser@4.3.5",
-    "alpinejs": "npm:alpinejs@3.17.6",
     "hono": "npm:hono@4.13.27",
     "mqtt": "npm:mqtt@5.17.0",
     "suncalc": "npm:suncalc@2.1.4",
     "xstate": "npm:xstate@6.0.0-beta.13"
   },
   "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "hono/jsx/dom",
+    "lib": ["deno.window", "deno.unstable", "dom", "dom.iterable"],
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,

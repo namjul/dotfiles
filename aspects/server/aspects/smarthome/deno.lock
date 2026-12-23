@@ -5,7 +5,6 @@
     "npm:@evolu/common@8.30.0": "8.30.0",
     "npm:@marcbachmann/cel-js@8.0.0": "8.0.0",
     "npm:@tailwindcss/browser@4.3.5": "4.3.5",
-    "npm:alpinejs@3.17.6": "3.17.6",
     "npm:hono@4.13.27": "4.13.27",
     "npm:mqtt@5.17.0": "5.17.0",
     "npm:suncalc@2.1.4": "2.1.4",
@@ -67,25 +66,10 @@
         "@types/node"
       ]
     },
-    "@vue/reactivity@3.5.47": {
-      "integrity": "sha512-6iuspHOyn9yenqhwELQiOeBa+JX3bpLVadwg8cwNkslqcOJZHuSUsbF7EUw92nV4ifKjZzF78EQnLThHwOnfAA==",
-      "dependencies": [
-        "@vue/shared"
-      ]
-    },
-    "@vue/shared@3.5.47": {
-      "integrity": "sha512-MrIBiAoWPEs9NBg2ZElTghaUMDfpVL+Zbogw31saY9vmHXShBncOAUzuYkAVASRWB3AsDhgCcn8L9LDG7Lez2Q=="
-    },
     "abort-controller@3.0.0": {
       "integrity": "sha512-h8lQ8tacZYnR3vNQTgibj+tODHI5/+l06Au2Pcriv/Gmet0eaj4TwWH41sO9wnHDiQsEj19q0drzdWdeAHtweg==",
       "dependencies": [
         "event-target-shim"
-      ]
-    },
-    "alpinejs@3.17.6": {
-      "integrity": "sha512-cUjW/G/rjIUy9o/XKnwHFOeQ3+k00p4gs+coaKMxA68Zhs3ZNpMsjTANA0ibsY3hP+9ZnvGVumQzsO1SUQeTRA==",
-      "dependencies": [
-        "@vue/reactivity"
       ]
     },
     "base64-js@1.5.1": {
@@ -322,7 +306,6 @@
       "npm:@evolu/common@8.30.0",
       "npm:@marcbachmann/cel-js@8.0.0",
       "npm:@tailwindcss/browser@4.3.5",
-      "npm:alpinejs@3.17.6",
       "npm:hono@4.13.27",
       "npm:mqtt@5.17.0",
       "npm:suncalc@2.1.4",

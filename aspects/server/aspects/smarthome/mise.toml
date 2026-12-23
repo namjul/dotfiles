@@ -35,6 +35,10 @@ mode = "0644"
 source = "server.ts"
 notify = ["smarthome-web"]
 
+[bootstrap.files."/root/.config/smarthome/web/client.tsx"]
+source = "client.tsx"
+notify = ["smarthome-web"]
+
 [bootstrap.files."/root/.config/smarthome/web/deno.json"]
 source = "deno.json"
 notify = ["smarthome-web"]

@@ -1,24 +1,26 @@
 import * as Evolu from "@evolu/common";
-import { stringify as stringifyYaml } from "@std/yaml";
 import { machineFromJSON } from "xstate";
 import {
-  BROKER_TOPICS,
+  applySnapshot,
+  computeControlDisplay,
+  computeToggleNext,
+  formatCouplingBadge,
+  formatHeaderStatus,
+  type InitialPayload,
+  summarizeTransitions,
+  transitionSelect,
+  transitionSlider,
+} from "./client.tsx";
+import {
+  type BrokerTransport,
   type BrokerTransportHandlers,
-  buildCouplingMachine,
-  buildSuggestions,
-  computeWorldClock,
   createApp,
-  createBrokerLifecycle,
   createBufferedConsole,
-  createControlSyncMachine,
-  createRuntime,
-  diagnoseControlFailure,
-  evaluateCel,
-  interpolateRange,
+  createEngine,
+  type LiveStateSnapshot,
   MachineId,
   MachineKind,
-  parseBridgeDevices,
-  parseBridgeLogError,
+  type MachineView,
 } from "./server.ts";
 
 const assert = (condition: boolean, message: string): void => {
@@ -35,61 +37,60 @@ const assertEquals = (actual: unknown, expected: unknown, message: string): void
   }
 };
 
-const FLOALT_BRIDGE_PAYLOAD = new TextEncoder().encode(
-  JSON.stringify([
-    { friendly_name: "Coordinator", type: "Coordinator" },
-    {
-      friendly_name: "studio_light_floalt",
-      type: "Router",
-      definition: {
-        description: "FLOALT light panel, white spectrum, 30x90 cm",
-        vendor: "IKEA",
-        model: "L1528",
-        exposes: [
-          {
-            type: "light",
-            features: [
-              { access: 7, label: "State", property: "state", type: "binary", value_on: "ON", value_off: "OFF" },
-              { access: 7, label: "Brightness", property: "brightness", type: "numeric", value_min: 0, value_max: 254 },
-              {
-                access: 7,
-                label: "Color temp",
-                property: "color_temp",
-                type: "numeric",
-                unit: "mired",
-                value_min: 250,
-                value_max: 454,
-                presets: [
-                  { name: "cool", value: 250 },
-                  { name: "neutral", value: 370 },
-                  { name: "warm", value: 454 },
-                ],
-              },
-              { access: 7, label: "Level config", property: "level_config", type: "composite", features: [] },
-            ],
-          },
-          { access: 2, label: "Effect", property: "effect", type: "enum", values: ["blink", "breathe", "okay"] },
-          { access: 7, category: "config", label: "Power-on behavior", property: "power_on_behavior", type: "enum", values: ["off", "on"] },
-          { access: 2, category: "config", label: "Identify", property: "identify", type: "enum", values: ["identify"] },
-          { access: 1, category: "diagnostic", label: "Linkquality", property: "linkquality", type: "numeric", value_min: 0, value_max: 255 },
-        ],
-      },
+const FLOALT_DEVICES_JSON = [
+  { friendly_name: "Coordinator", type: "Coordinator" },
+  {
+    friendly_name: "studio_light_floalt",
+    type: "Router",
+    software_build_id: "2.3.087",
+    definition: {
+      description: "FLOALT light panel, white spectrum, 30x90 cm",
+      vendor: "IKEA",
+      model: "L1528",
+      exposes: [
+        {
+          type: "light",
+          features: [
+            { access: 7, label: "State", property: "state", type: "binary", value_on: "ON", value_off: "OFF" },
+            { access: 7, label: "Brightness", property: "brightness", type: "numeric", value_min: 0, value_max: 254 },
+            {
+              access: 7,
+              label: "Color temp",
+              property: "color_temp",
+              type: "numeric",
+              unit: "mired",
+              value_min: 250,
+              value_max: 454,
+              presets: [
+                { name: "cool", value: 250 },
+                { name: "neutral", value: 370 },
+                { name: "warm", value: 454 },
+              ],
+            },
+            { access: 7, label: "Level config", property: "level_config", type: "composite", features: [] },
+          ],
+        },
+        { access: 2, label: "Effect", property: "effect", type: "enum", values: ["blink", "breathe", "okay"] },
+        { access: 7, category: "config", label: "Power-on behavior", property: "power_on_behavior", type: "enum", values: ["off", "on"] },
+        { access: 2, category: "config", label: "Identify", property: "identify", type: "enum", values: ["identify"] },
+        { access: 1, category: "diagnostic", label: "Linkquality", property: "linkquality", type: "numeric", value_min: 0, value_max: 255 },
+      ],
     },
-    {
-      friendly_name: "studio_switch",
-      type: "EndDevice",
-      definition: {
-        description: "Wireless dimmer switch",
-        vendor: "IKEA",
-        model: "E2002",
-        exposes: [
-          { access: 1, label: "Action", property: "action", type: "enum", values: ["on", "off", "toggle"] },
-          { access: 1, category: "diagnostic", label: "Battery", property: "battery", type: "numeric", value_min: 0, value_max: 100 },
-        ],
-      },
+  },
+  {
+    friendly_name: "studio_switch",
+    type: "EndDevice",
+    definition: {
+      description: "Wireless dimmer switch",
+      vendor: "IKEA",
+      model: "E2002",
+      exposes: [
+        { access: 1, label: "Action", property: "action", type: "enum", values: ["on", "off", "toggle"] },
+        { access: 1, category: "diagnostic", label: "Battery", property: "battery", type: "numeric", value_min: 0, value_max: 100 },
+      ],
     },
-  ]),
-);
+  },
+];
 
 const STUDIO_EVENING_YAML = `id: studio_light_floalt_evening
 description: Lower studio_light_floalt color temperature from sunset until lowest (454 mired) at 22:00
@@ -194,262 +195,291 @@ states:
             target: day
 `;
 
-Deno.test("Evolu codecs, CEL evaluator, suncalc Vienna sunset, and range interpolation", () => {
+interface PublishedPacket {
+  readonly topic: string;
+  readonly payload: Readonly<Record<string, unknown>>;
+}
+
+const createInMemoryBroker = (opts: { readonly autoConnect?: boolean | undefined } = {}) => {
+  const autoConnect = opts.autoConnect ?? true;
+  const subscribed: string[] = [];
+  const published: PublishedPacket[] = [];
+  let handlers: BrokerTransportHandlers | undefined;
+  let connectCount = 0;
+  let failSubscribe = false;
+  let failPublish = false;
+  let holdSubscribe = false;
+  let releaseSubscribe: (() => void) | undefined;
+
+  const transport: BrokerTransport = {
+    connect: (h) => {
+      connectCount += 1;
+      handlers = h;
+      if (autoConnect) {
+        // Exercises synchronous loopback connect before connect() returns.
+        h.onConnect();
+      }
+      return {
+        subscribe: async (topic: string): Promise<void> => {
+          if (failSubscribe) throw new Error("SUBACK denied");
+          subscribed.push(topic);
+          if (holdSubscribe && releaseSubscribe === undefined) {
+            await new Promise<void>((resolve) => {
+              releaseSubscribe = resolve;
+            });
+          }
+        },
+        publish: async (topic: string, body: string): Promise<void> => {
+          if (failPublish) throw new Error("broker offline");
+          published.push({ topic, payload: JSON.parse(body) as Record<string, unknown> });
+        },
+      };
+    },
+  };
+
+  return {
+    transport,
+    subscribed,
+    published,
+    getConnectCount: (): number => connectCount,
+    deliver: (topic: string, data: unknown): void => {
+      handlers?.onMessage(topic, new TextEncoder().encode(JSON.stringify(data)));
+    },
+    triggerConnect: (): void => handlers?.onConnect(),
+    triggerClose: (): void => handlers?.onClose(),
+    setFailSubscribe: (v: boolean): void => {
+      failSubscribe = v;
+    },
+    setFailPublish: (v: boolean): void => {
+      failPublish = v;
+    },
+    setHoldSubscribe: (v: boolean): void => {
+      holdSubscribe = v;
+      releaseSubscribe = undefined;
+    },
+    releaseSub: (): void => {
+      releaseSubscribe?.();
+      releaseSubscribe = undefined;
+    },
+  };
+};
+
+Deno.test("Engine codecs, Z2M discovery, coupling suggestions, 24h trajectory, restart persistence, and HTTP interface", async () => {
   assert(MachineId.fromUnknown("studio_light").ok, "valid MachineId");
   assert(!MachineId.fromUnknown("../escape").ok, "rejects path traversal MachineId");
   assert(MachineKind.fromUnknown("coupling").ok, "valid MachineKind");
   assert(!MachineKind.fromUnknown("other").ok, "rejects unknown MachineKind");
 
-  const scope = { world: { minute: 1100, sunsetMinute: 962 }, event: { value: 180 }, flag: false };
-  assertEquals(evaluateCel("world.minute >= world.sunsetMinute && world.minute < 1320", scope, 1100), true, "in ramp window");
-  assertEquals(evaluateCel("world.sunsetMinute - 30", scope, 1100), 932, "CEL arithmetic coerced from bigint");
-  assertEquals(evaluateCel("event.value", scope, 1100), 180, "path resolution");
-  assertEquals(evaluateCel("ramp(250, 454, 960, 1320)", scope, 1140), 352, "CEL ramp helper");
-
-  const winter = computeWorldClock(new Date("2026-12-20T12:00:00+01:00"), 48.2082, 16.3738, "Europe/Vienna");
-  assert(winter.sunsetMinute >= 950 && winter.sunsetMinute <= 975, `expected Vienna Dec sunset ~16:02, got ${winter.sunset}`);
-
-  const summer = computeWorldClock(new Date("2026-06-21T12:00:00+02:00"), 48.2082, 16.3738, "Europe/Vienna");
-  assert(summer.sunsetMinute >= 1245 && summer.sunsetMinute <= 1270, `expected Vienna Jun sunset ~20:58, got ${summer.sunset}`);
-
-  assertEquals(interpolateRange(250, 454, 960, 1320, 960), 250, "ramp start");
-  assertEquals(interpolateRange(250, 454, 960, 1320, 1140), 352, "ramp midpoint");
-  assertEquals(interpolateRange(250, 454, 960, 1320, 1320), 454, "ramp end at 22:00");
-});
-
-Deno.test("bridge/devices discovery maps primary parameters 1-to-1, captures inputs, and never suggests trajectories", () => {
-  const res = parseBridgeDevices(FLOALT_BRIDGE_PAYLOAD);
-  assert(res.ok, "parses bridge/devices payload");
-  if (!res.ok) return;
-
-  assertEquals(res.value.length, 2, "discovers all non-Coordinator devices");
-  assertEquals(
-    res.value[0]!.controls.map((c) => `${c.property}:${c.type}:${c.stateful ? "stateful" : "cmd"}`),
-    ["state:toggle:stateful", "brightness:slider:stateful", "color_temp:slider:stateful", "effect:select:cmd"],
-    "1 parameter -> 1 control mapping with stateful flag",
-  );
-  assertEquals(res.value[1]!.inputs, ["action"], "captures read-only button input");
-
-  const suggestions = buildSuggestions(res.value, new Set());
-  assertEquals(
-    suggestions.map((s) => s.id),
-    [
-      "studio_light_floalt_state",
-      "studio_light_floalt_brightness",
-      "studio_light_floalt_color_temp",
-      "studio_light_floalt_effect",
-    ],
-    "only coupling control suggestions, never trajectories",
-  );
-
-  const couplingDef = buildCouplingMachine(res.value[0]!.controls[2]!);
-  assertEquals(couplingDef.initial, "ready", "coupling YAML stays minimal 1-state ready");
-  const syncDef = createControlSyncMachine("studio_light_floalt", "color_temp");
-  assertEquals(syncDef.initial, "synced", "universal sync FSM starts in synced");
-  assert(
-    syncDef.states !== undefined && "pending" in syncDef.states && "reverted" in syncDef.states,
-    "universal sync FSM defines pending and reverted states",
-  );
-
-  const parsedErr = parseBridgeLogError(
-    new TextEncoder().encode(
-      JSON.stringify({
-        level: "error",
-        message: "z2m: Publish 'set' 'color_temp' to 'studio_light_floalt' failed: 'Error: ZCL timeout'",
-      }),
-    ),
-    ["studio_light_floalt"],
-  );
-  assertEquals(parsedErr?.device, "studio_light_floalt", "extracts device from Z2M publish error");
-
-  const ignoredInfo = parseBridgeLogError(
-    new TextEncoder().encode(JSON.stringify({ level: "info", message: "Publish 'set' 'color_temp' to 'studio_light_floalt' failed" })),
-    ["studio_light_floalt"],
-  );
-  assertEquals(ignoredInfo, undefined, "ignores non-error Z2M log messages");
-
-  const unsupported = diagnoseControlFailure({
-    property: "color_temp_startup",
-    attempted: 393,
-    deviceState: {
-      state: "OFF",
-      linkquality: 78,
-      update: { state: "available", installed_version: 304182642, latest_version: 587757105 },
-    },
-    rawError: "z2m: Publish 'set' 'color_temp_startup' to 'studio_light_floalt' failed: 'Error: ZCL command failed (Status 'UNSUPPORTED_ATTRIBUTE')'",
-  });
-  assertEquals(unsupported.code, "UNSUPPORTED_ATTRIBUTE", "classifies ZCL UNSUPPORTED_ATTRIBUTE");
-  assert(unsupported.summary.includes("Unsupported by device firmware"), "human-readable unsupported summary");
-  assert(unsupported.facts.includes("tried color_temp_startup=393"), "includes attempted value");
-  assert(unsupported.facts.includes("confirmed: unset"), "includes confirmed value");
-  assert(unsupported.facts.includes("state=OFF"), "includes device state");
-  assert(unsupported.facts.some((f) => f.includes("OTA available (304182642 -> 587757105)")), "includes OTA update info");
-
-  const silentWhileOff = diagnoseControlFailure({
-    property: "color_temp",
-    attempted: 300,
-    deviceState: { state: "OFF", color_temp: 454 },
-    rawError: "No confirmation from device",
-  });
-  assertEquals(silentWhileOff.code, "NO_CONFIRMATION", "classifies silent timeout");
-  assert(silentWhileOff.hint.includes("while OFF"), "explains OFF-state light constraint");
-});
-
-Deno.test("Evolu Time/Console/Result runtime covers couplings, 24h trajectory, restart persistence, and HTTP API", async () => {
-  const dataDir = await Deno.makeTempDir({ prefix: "smarthome-test-" });
-  const published: { readonly device: string; readonly payload: Readonly<Record<string, unknown>> }[] = [];
-
+  const dataDir = await Deno.makeTempDir({ prefix: "smarthome-engine-test-" });
   const startMillis = Evolu.Millis.orThrow(Date.parse("2026-12-20T14:00:00+01:00"));
   const time = Evolu.testCreateTime({ startAt: startMillis });
   const { console: testConsole, getLogs } = createBufferedConsole({ time }, { native: false });
 
-  const makeRuntime = (clock: Evolu.Time) =>
-    createRuntime({
-      time: clock,
-      console: testConsole,
-      getLogs,
-      dataDir,
-      timeZone: "Europe/Vienna",
-      latitude: 48.2082,
-      longitude: 16.3738,
-      publish: (device, payload) => {
-        published.push({ device, payload });
-      },
-    });
-
   try {
     {
-      using runtime = makeRuntime(time);
-      const loaded = await runtime.loadFromDisk();
-      assert(loaded.ok, "loads empty dirs");
-      runtime.handleBridgeDevices(FLOALT_BRIDGE_PAYLOAD);
+      const broker = createInMemoryBroker();
+      using engine = createEngine({
+        time,
+        console: testConsole,
+        getLogs,
+        dataDir,
+        timeZone: "Europe/Vienna",
+        latitude: 48.2082,
+        longitude: 16.3738,
+        transport: broker.transport,
+      });
 
-      const suggestions = runtime.listSuggestions();
+      assert((await engine.start()).ok, "starts engine and loads empty dirs");
+      await new Promise((r) => setTimeout(r, 10));
+      assertEquals(engine.getBrokerState(), "connected", "reaches connected after startup");
+
+      const world = engine.getWorld();
+      assert(world.sunsetMinute >= 950 && world.sunsetMinute <= 975, `expected Vienna Dec sunset ~16:02, got ${world.sunset}`);
+
+      // Deliver bridge/devices through the MQTT seam
+      broker.deliver("zigbee2mqtt/bridge/devices", FLOALT_DEVICES_JSON);
+      assertEquals(engine.getDevices().length, 2, "discovers non-Coordinator devices");
+      assertEquals(engine.getDevices()[0]!.softwareBuildId, "2.3.087", "captures software_build_id");
+      assertEquals(
+        engine.getDevices()[0]!.controls.map((c) => `${c.property}:${c.type}:${c.stateful ? "stateful" : "cmd"}`),
+        ["state:toggle:stateful", "brightness:slider:stateful", "color_temp:slider:stateful", "effect:select:cmd"],
+        "1 parameter -> 1 control mapping with stateful flag",
+      );
+      assertEquals(engine.getDevices()[1]!.inputs, ["action"], "captures read-only button input");
+
+      const suggestions = engine.listSuggestions();
+      assertEquals(
+        suggestions.map((s) => s.id),
+        [
+          "studio_light_floalt_state",
+          "studio_light_floalt_brightness",
+          "studio_light_floalt_color_temp",
+          "studio_light_floalt_effect",
+        ],
+        "suggests only couplings, never trajectories",
+      );
+
       const stateSug = suggestions.find((s) => s.id === "studio_light_floalt_state")!;
       const tempSug = suggestions.find((s) => s.id === "studio_light_floalt_color_temp")!;
 
-      const toggleRes = await runtime.saveMachineYaml("coupling", stateSug.id, stateSug.yaml);
+      const toggleRes = await engine.saveMachineYaml("coupling", stateSug.id, stateSug.yaml);
       assert(toggleRes.ok && toggleRes.value.control?.type === "toggle", "toggle control saved");
-
-      const sliderRes = await runtime.saveMachineYaml("coupling", tempSug.id, tempSug.yaml);
+      const sliderRes = await engine.saveMachineYaml("coupling", tempSug.id, tempSug.yaml);
       assert(sliderRes.ok && sliderRes.value.control?.type === "slider", "slider control saved");
 
-      const eveningRes = await runtime.saveMachineYaml("trajectory", "studio_light_floalt_evening", STUDIO_EVENING_YAML);
+      const eveningRes = await engine.saveMachineYaml("trajectory", "studio_light_floalt_evening", STUDIO_EVENING_YAML);
       assert(eveningRes.ok, "evening trajectory saved");
       if (!eveningRes.ok) return;
       assertEquals(eveningRes.value.stateLabel, "enabled.day", "starts in day at 14:00");
       assertEquals(eveningRes.value.enabled, true, "trajectory starts enabled");
 
       // Button coupling toggles light; slider coupling sets color_temp via CEL event.value
-      const pressRes = runtime.sendEvent("coupling", "studio_light_floalt_state", { type: "ui:press" });
-      assert(pressRes.ok, "toggle event handled");
-      assertEquals(published.at(-1), { device: "studio_light_floalt", payload: { state: "TOGGLE" } }, "toggle published");
+      assert(engine.sendEvent("coupling", "studio_light_floalt_state", { type: "ui:press" }).ok, "toggle handled");
+      await new Promise((r) => setTimeout(r, 5));
+      assertEquals(
+        broker.published.at(-1),
+        { topic: "zigbee2mqtt/studio_light_floalt/set", payload: { state: "TOGGLE" } },
+        "toggle published on Z2M set topic",
+      );
 
-      const setRes = runtime.sendEvent("coupling", "studio_light_floalt_color_temp", { type: "ui:set", value: 370 });
-      assert(setRes.ok, "slider event handled");
-      assertEquals(published.at(-1), { device: "studio_light_floalt", payload: { color_temp: 370 } }, "slider published");
+      assert(engine.sendEvent("coupling", "studio_light_floalt_color_temp", { type: "ui:set", value: 370 }).ok, "slider handled");
+      await new Promise((r) => setTimeout(r, 5));
+      assertEquals(
+        broker.published.at(-1),
+        { topic: "zigbee2mqtt/studio_light_floalt/set", payload: { color_temp: 370 } },
+        "slider published on Z2M set topic",
+      );
 
       // Lamp is OFF when sunset passes (14:00 -> 18:00) -> enters ramping, must NOT publish while off
-      published.length = 0;
-      runtime.handleDeviceMessage("studio_light_floalt", new TextEncoder().encode(JSON.stringify({ state: "OFF", color_temp: 250 })));
+      broker.published.length = 0;
+      broker.deliver("zigbee2mqtt/studio_light_floalt", { state: "OFF", color_temp: 250 });
       time.advance("4h");
-      runtime.tick();
-      assertEquals(runtime.getMachine("trajectory", "studio_light_floalt_evening")?.stateLabel, "enabled.ramping", "enters ramping at 18:00");
-      assertEquals(published.length, 0, "does not publish while lamp is OFF");
+      engine.tick();
+      assertEquals(engine.getMachine("trajectory", "studio_light_floalt_evening")?.stateLabel, "enabled.ramping", "enters ramping at 18:00");
+      await new Promise((r) => setTimeout(r, 5));
+      assertEquals(broker.published.length, 0, "does not publish while lamp is OFF");
 
       // Lamp turns ON at 18:00 -> immediately applies CEL ramp temp
-      runtime.handleDeviceMessage("studio_light_floalt", new TextEncoder().encode(JSON.stringify({ state: "ON", color_temp: 250 })));
-      assertEquals(published.length, 1, "applies ramp temp on turn-on");
-      const temp18 = Number(published[0]!.payload.color_temp);
+      broker.deliver("zigbee2mqtt/studio_light_floalt", { state: "ON", color_temp: 250 });
+      await new Promise((r) => setTimeout(r, 5));
+      assertEquals(broker.published.length, 1, "applies ramp temp on turn-on");
+      const temp18 = Number(broker.published[0]!.payload.color_temp);
       assert(temp18 > 250 && temp18 < 454, `expected intermediate temp at 18:00, got ${temp18}`);
 
       // Mid-transition MQTT echo should not trigger a redundant publish for the same payload
-      runtime.handleDeviceMessage("studio_light_floalt", new TextEncoder().encode(JSON.stringify({ state: "ON", color_temp: 265 })));
-      assertEquals(published.length, 1, "deduplicates MQTT echo during transition");
+      broker.deliver("zigbee2mqtt/studio_light_floalt", { state: "ON", color_temp: 265 });
+      await new Promise((r) => setTimeout(r, 5));
+      assertEquals(broker.published.length, 1, "deduplicates MQTT echo during transition");
 
       // Periodic tick at 20:00 lowers color temp further (higher mired)
       time.advance("2h");
-      runtime.tick();
-      assertEquals(published.length, 2, "publishes warmer step at 20:00");
-      const temp20 = Number(published[1]!.payload.color_temp);
+      engine.tick();
+      await new Promise((r) => setTimeout(r, 5));
+      assertEquals(broker.published.length, 2, "publishes warmer step at 20:00");
+      const temp20 = Number(broker.published[1]!.payload.color_temp);
       assert(temp20 > temp18 && temp20 < 454, `expected temp20 (${temp20}) > temp18 (${temp18})`);
 
       // Turning whole trajectory OFF stops all updates
-      const disRes = runtime.sendEvent("trajectory", "studio_light_floalt_evening", { type: "ui:disable" });
+      const disRes = engine.sendEvent("trajectory", "studio_light_floalt_evening", { type: "ui:disable" });
       assert(disRes.ok && disRes.value.stateLabel === "disabled" && disRes.value.enabled === false, "trajectory disabled");
-      time.advance("1h"); // 21:00
-      runtime.tick();
-      assertEquals(published.length, 2, "no publishes while disabled");
+      time.advance("1h");
+      engine.tick();
+      await new Promise((r) => setTimeout(r, 5));
+      assertEquals(broker.published.length, 2, "no publishes while disabled");
 
       // Turning whole trajectory back ON at 21:00 immediately enters ramping and applies 21:00 temp
-      const enRes = runtime.sendEvent("trajectory", "studio_light_floalt_evening", { type: "ui:enable" });
+      const enRes = engine.sendEvent("trajectory", "studio_light_floalt_evening", { type: "ui:enable" });
       assert(enRes.ok && enRes.value.stateLabel === "enabled.ramping", "re-enabled into ramping at 21:00");
-      assertEquals(published.length, 3, "publishes 21:00 temp on re-enable");
-      const temp21 = Number(published[2]!.payload.color_temp);
+      await new Promise((r) => setTimeout(r, 5));
+      assertEquals(broker.published.length, 3, "publishes 21:00 temp on re-enable");
+      const temp21 = Number(broker.published[2]!.payload.color_temp);
       assert(temp21 > temp20 && temp21 < 454, `expected temp21 (${temp21}) > temp20 (${temp20})`);
 
       // At 22:00 reaches lowest/warmest 454 mired and transitions to night
       time.advance("1h");
-      runtime.tick();
-      assertEquals(runtime.getMachine("trajectory", "studio_light_floalt_evening")?.stateLabel, "enabled.night", "reaches night at 22:00");
-      assertEquals(published.at(-1)?.payload.color_temp, 454, "reaches lowest temp (454 mired) at 22:00");
+      engine.tick();
+      await new Promise((r) => setTimeout(r, 5));
+      assertEquals(engine.getMachine("trajectory", "studio_light_floalt_evening")?.stateLabel, "enabled.night", "reaches night at 22:00");
+      assertEquals(broker.published.at(-1)?.payload.color_temp, 454, "reaches lowest temp (454 mired) at 22:00");
 
       // Next morning at 08:00 returns to day
       time.advance("10h");
-      runtime.tick();
-      assertEquals(runtime.getMachine("trajectory", "studio_light_floalt_evening")?.stateLabel, "enabled.day", "returns to day at 08:00");
+      engine.tick();
+      assertEquals(engine.getMachine("trajectory", "studio_light_floalt_evening")?.stateLabel, "enabled.day", "returns to day at 08:00");
 
       // Invalid YAML edit returns typed Err without disturbing running actor
-      const invalidRes = await runtime.saveMachineYaml("trajectory", "studio_light_floalt_evening", "not: [valid: yaml");
+      const invalidRes = await engine.saveMachineYaml("trajectory", "studio_light_floalt_evening", "not: [valid: yaml");
       assert(!invalidRes.ok && invalidRes.error.type === "InvalidMachineYaml", "invalid YAML returns InvalidMachineYaml");
-      assertEquals(runtime.getMachine("trajectory", "studio_light_floalt_evening")?.stateLabel, "enabled.day", "running actor preserved");
+      assertEquals(engine.getMachine("trajectory", "studio_light_floalt_evening")?.stateLabel, "enabled.day", "running actor preserved");
 
-      // Exported MachineJSON round-trips cleanly through machineFromJSON with 1 action ("publish") + CEL
-      const def = runtime.getMachine("trajectory", "studio_light_floalt_evening")!.definition;
+      // Exported MachineJSON round-trips cleanly through machineFromJSON
+      const def = engine.getMachine("trajectory", "studio_light_floalt_evening")!.definition;
       const revived = machineFromJSON(def, {
         actions: { publish: (): void => undefined },
-        evaluators: { cel: ({ source, scope }) => evaluateCel(source, scope, 1200) },
+        evaluators: { cel: () => false },
       });
       assertEquals(revived.id, "studio_light_floalt_evening", "lossless machineFromJSON round-trip");
     }
 
     // Restart at 20:30 loads persisted YAML from disk and lands in enabled.ramping
+    const restartBroker = createInMemoryBroker();
     const restartTime = Evolu.testCreateTime({ startAt: Evolu.Millis.orThrow(Date.parse("2026-12-20T20:30:00+01:00")) });
-    using restarted = makeRuntime(restartTime);
-    const reloaded = await restarted.loadFromDisk();
-    assert(reloaded.ok, "reloads persisted YAML");
+    using restarted = createEngine({
+      time: restartTime,
+      console: testConsole,
+      getLogs,
+      dataDir,
+      timeZone: "Europe/Vienna",
+      latitude: 48.2082,
+      longitude: 16.3738,
+      transport: restartBroker.transport,
+    });
+    assert((await restarted.start()).ok, "reloads persisted YAML on restart");
+    await new Promise((r) => setTimeout(r, 10));
+    restartBroker.deliver("zigbee2mqtt/bridge/devices", FLOALT_DEVICES_JSON);
     assertEquals(restarted.listMachines("coupling").length, 2, "reloaded 2 couplings from disk");
     assertEquals(restarted.getMachine("trajectory", "studio_light_floalt_evening")?.stateLabel, "enabled.ramping", "restart lands in ramping at 20:30");
 
-    // HTTP API & HTML UI checks
-    restarted.handleBridgeDevices(FLOALT_BRIDGE_PAYLOAD);
-    const app = createApp(restarted, { getBrokerState: () => "connected" });
+    // HTTP, client bundle, & HTML shell interface checks
+    const app = createApp(restarted, { zigbeeUrl: "https://zigbee.homelab.xyz" });
     const homeRes = await app.request("/");
     assertEquals(homeRes.status, 200, "GET / returns 200");
     const homeHtml = await homeRes.text();
     assert(!homeHtml.includes("<style>"), "uses Tailwind utilities instead of custom CSS block");
-    assert(homeHtml.includes('<script src="/tailwind.js"></script>'), "layout injects /tailwind.js via Hono renderer");
-    assert(homeHtml.includes('<script src="/alpine.js" defer></script>'), "layout injects /alpine.js via Hono renderer");
-    assert(homeHtml.includes("Turn trajectory off"), "UI shows whole-trajectory off button");
-    assert(homeHtml.includes('data-state="ramping" data-active="true"'), "UI highlights active nested state box");
-    assert(homeHtml.includes("Connected devices"), "UI includes Connected devices section");
-    assert(homeHtml.includes("studio_switch"), "UI lists read-only connected button device");
-    assert(homeHtml.includes('id="initial-state"'), "UI embeds initial live state JSON");
-    assert(homeHtml.includes("new EventSource('/api/events')"), "UI subscribes to live SSE stream");
-    assert(homeHtml.includes("displayVal("), "UI binds controls to confirmed/pending display helper");
+    assert(homeHtml.includes('<div id="root"></div>'), "shell renders client mount root");
+    assert(homeHtml.includes('<script type="module" src="/client.js"></script>'), "shell loads bundled hono/jsx/dom client");
+    const initialMatch = /<script type="application\/json" id="initial-state">([\s\S]*?)<\/script>/.exec(homeHtml);
+    assert(initialMatch !== null, "shell embeds initial-state JSON payload");
+    const initialPayload = JSON.parse(initialMatch![1]!) as InitialPayload;
+    assertEquals(initialPayload.zigbeeUrl, "https://zigbee.homelab.xyz", "embeds configured Zigbee2MQTT URL");
+    assertEquals(initialPayload.snapshot.trajectories[0]?.stateLabel, "enabled.ramping", "embeds active trajectory state");
+    assertEquals(initialPayload.snapshot.trajectories[0]?.enabled, true, "embeds trajectory enabled flag");
+    assert(
+      initialPayload.snapshot.devices.some((d) => d.friendlyName === "studio_switch"),
+      "embeds read-only connected button device",
+    );
 
     assertEquals((await app.request("/tailwind.js")).status, 200, "serves vendored Tailwind browser script");
-    assertEquals((await app.request("/alpine.js")).status, 200, "serves vendored Alpine script");
+    assertEquals((await app.request("/alpine.js")).status, 404, "no longer serves Alpine script");
+    const clientJsRes = await app.request("/client.js");
+    assertEquals(clientJsRes.status, 200, "serves bundled hono/jsx/dom client script");
+    assert(
+      clientJsRes.headers.get("content-type")?.includes("text/javascript") === true,
+      "serves client.js with JavaScript content-type",
+    );
+    const clientJsBody = await clientJsRes.text();
+    assert(clientJsBody.length > 1000 && clientJsBody.includes("/api/events"), "client.js contains bundled UI app");
 
     const apiRes = await app.request("/api/machines");
     assertEquals(apiRes.status, 200, "GET /api/machines returns 200");
-    const apiBody = await apiRes.json();
-    assertEquals(apiBody.trajectories.length, 1, "agent API exposes trajectory");
+    const apiBody = await apiRes.json() as LiveStateSnapshot;
+    assertEquals(apiBody.trajectories.length, 1, "HTTP interface exposes trajectory");
+    assertEquals(apiBody.brokerState, "connected", "HTTP interface exposes brokerState");
 
     const logsRes = await app.request("/api/logs");
     assertEquals(logsRes.status, 200, "GET /api/logs returns 200");
     const logsBody = await logsRes.json();
-    assert(Array.isArray(logsBody) && logsBody.length > 0, "Evolu ConsoleStoreOutput populates /api/logs");
+    assert(Array.isArray(logsBody) && logsBody.length > 0, "buffered console populates /api/logs");
 
     const badPut = await app.request("/api/machines/coupling/studio_light_floalt_state", {
       method: "PUT",
@@ -460,6 +490,8 @@ Deno.test("Evolu Time/Console/Result runtime covers couplings, 24h trajectory, r
 
     const delRes = await app.request("/api/machines/coupling/studio_light_floalt_state", { method: "DELETE" });
     assertEquals(delRes.status, 200, "DELETE removes coupling");
+    const delBody = await delRes.json() as { readonly deleted: string; readonly snapshot?: LiveStateSnapshot };
+    assert(delBody.snapshot !== undefined && delBody.snapshot.seq > apiBody.seq, "DELETE returns updated snapshot");
     assert(
       restarted.listSuggestions().some((s) => s.id === "studio_light_floalt_state"),
       "deleted coupling returns to suggestions",
@@ -469,197 +501,160 @@ Deno.test("Evolu Time/Console/Result runtime covers couplings, 24h trajectory, r
   }
 });
 
-Deno.test("Universal runtime sync FSM wraps minimal couplings, reverts on Z2M error or timeout, and streams SSE updates", async () => {
-  const dataDir = await Deno.makeTempDir({ prefix: "smarthome-fsm-test-" });
+Deno.test("Engine reconciles rapid toggles, ZCL errors, OTA facts, timeouts, dedupe recovery, and SSE snapshots", async () => {
+  const dataDir = await Deno.makeTempDir({ prefix: "smarthome-reconcile-test-" });
   const time = Evolu.testCreateTime({ startAt: Evolu.Millis.orThrow(Date.parse("2026-12-20T20:00:00+01:00")) });
   const { console: testConsole, getLogs } = createBufferedConsole({ time }, { native: false });
-  let failPublish = false;
-  let publishCalls = 0;
-  const publishedPayloads: { readonly device: string; readonly payload: Readonly<Record<string, unknown>> }[] = [];
+  const broker = createInMemoryBroker();
 
   try {
-    using runtime = createRuntime({
+    using engine = createEngine({
       time,
       console: testConsole,
       getLogs,
       dataDir,
       confirmDelay: "60ms",
       revertDelay: "60ms",
-      publish: async (device, payload): Promise<void> => {
-        publishCalls += 1;
-        publishedPayloads.push({ device, payload });
-        if (failPublish) {
-          throw new Error("broker offline");
-        }
-      },
+      transport: broker.transport,
     });
-    assert((await runtime.loadFromDisk()).ok, "loads empty dirs");
-    runtime.handleBridgeDevices(FLOALT_BRIDGE_PAYLOAD);
+    assert((await engine.start()).ok, "starts engine");
+    await new Promise((r) => setTimeout(r, 10));
+    broker.deliver("zigbee2mqtt/bridge/devices", FLOALT_DEVICES_JSON);
 
-    const parsed = parseBridgeDevices(FLOALT_BRIDGE_PAYLOAD);
-    assert(parsed.ok, "parsed bridge payload");
-    if (!parsed.ok) return;
-    const stateControl = parsed.value[0]!.controls[0]!;
-    const tempControl = parsed.value[0]!.controls[2]!;
-    const effectControl = parsed.value[0]!.controls[3]!;
+    for (const s of engine.listSuggestions()) {
+      assert((await engine.saveMachineYaml("coupling", s.id, s.yaml)).ok, `saved ${s.id}`);
+    }
+    assertEquals(engine.getMachine("coupling", "studio_light_floalt_effect")?.sync, undefined, "write-only effect has no sync");
 
-    const stateYaml = stringifyYaml(buildCouplingMachine(stateControl));
-    const tempYaml = stringifyYaml(buildCouplingMachine(tempControl));
-    const effectYaml = stringifyYaml(buildCouplingMachine(effectControl));
+    // 1. Toggle while device state is unknown accepts whichever real state (ON or OFF) lands
+    const unknownToggle = engine.sendEvent("coupling", "studio_light_floalt_state", { type: "ui:press" });
+    assert(unknownToggle.ok && unknownToggle.value.sync?.state === "pending" && unknownToggle.value.sync?.pending === "TOGGLE", "unknown toggle tracks TOGGLE");
+    broker.deliver("zigbee2mqtt/studio_light_floalt", {
+      state: "OFF",
+      color_temp: 454,
+      linkquality: 78,
+      update: { state: "available", installed_version: 304182642, latest_version: 587757105 },
+    });
+    assertEquals(engine.getMachine("coupling", "studio_light_floalt_state")?.sync?.state, "synced", "unknown toggle confirms on OFF");
 
-    assert((await runtime.saveMachineYaml("coupling", "studio_light_floalt_state", stateYaml)).ok, "saved state coupling");
-    assert((await runtime.saveMachineYaml("coupling", "studio_light_floalt_color_temp", tempYaml)).ok, "saved color_temp coupling");
-    assert((await runtime.saveMachineYaml("coupling", "studio_light_floalt_effect", effectYaml)).ok, "saved effect coupling");
-    assertEquals(runtime.getMachine("coupling", "studio_light_floalt_effect")?.sync, undefined, "write-only effect has no sync FSM");
+    // 2. Non-optimistic slider write + stale/partial MQTT echo + real confirmation
+    const setRes = engine.sendEvent("coupling", "studio_light_floalt_color_temp", { type: "ui:set", value: 300 });
+    assert(setRes.ok && setRes.value.sync?.state === "pending" && setRes.value.sync?.pending === 300, "enters pending(300)");
+    assertEquals(engine.getDeviceStates().studio_light_floalt?.color_temp, 454, "does NOT optimistically overwrite deviceStates");
 
-    // 0. Toggle while device state is unknown accepts whichever real state (ON or OFF) the bulb lands in
-    const unknownToggle = runtime.sendEvent("coupling", "studio_light_floalt_state", { type: "ui:press" });
-    assert(unknownToggle.ok && unknownToggle.value.sync?.state === "pending", "unknown toggle enters pending");
-    assertEquals(unknownToggle.ok ? unknownToggle.value.sync?.pending : undefined, "TOGGLE", "unknown toggle tracks TOGGLE pending");
-    runtime.handleDeviceMessage(
-      "studio_light_floalt",
-      new TextEncoder().encode(JSON.stringify({ state: "OFF", color_temp: 454 })),
-    );
-    assertEquals(runtime.getMachine("coupling", "studio_light_floalt_state")?.sync?.state, "synced", "unknown toggle confirms even when bulb settles on OFF");
+    broker.deliver("zigbee2mqtt/studio_light_floalt", { linkquality: 80 });
+    assertEquals(engine.getMachine("coupling", "studio_light_floalt_color_temp")?.sync?.state, "pending", "stays pending on partial MQTT");
+    broker.deliver("zigbee2mqtt/studio_light_floalt", { color_temp: 454 });
+    assertEquals(engine.getMachine("coupling", "studio_light_floalt_color_temp")?.sync?.state, "pending", "stays pending on stale value");
+    broker.deliver("zigbee2mqtt/studio_light_floalt", { color_temp: 300 });
+    assertEquals(engine.getMachine("coupling", "studio_light_floalt_color_temp")?.sync?.state, "synced", "confirms on matching MQTT");
+    assertEquals(engine.getDeviceStates().studio_light_floalt?.color_temp, 300, "deviceStates holds confirmed value");
 
-    // 1. Non-optimistic write + stale MQTT echo + real confirmation
-    const setRes = runtime.sendEvent("coupling", "studio_light_floalt_color_temp", { type: "ui:set", value: 300 });
-    assert(setRes.ok, "ui:set handled");
-    if (!setRes.ok) return;
-    assertEquals(setRes.value.stateLabel, "ready", "coupling YAML actor itself stays minimal ready");
-    assertEquals(setRes.value.sync?.state, "pending", "universal sync FSM enters pending after ui:set");
-    assertEquals(setRes.value.sync?.pending, 300, "stores pending value in sync state");
-    assertEquals(runtime.getDeviceStates().studio_light_floalt?.color_temp, 454, "does NOT optimistically overwrite deviceStates");
+    // 3. Rapid UI toggles publish explicit idempotent ON/OFF and ignore intermediate replies
+    const rapidOn = engine.sendEvent("coupling", "studio_light_floalt_state", { type: "ui:press", value: "ON" });
+    assert(rapidOn.ok && rapidOn.value.sync?.pending === "ON", "explicit ON enters pending(ON)");
+    await new Promise((r) => setTimeout(r, 5));
+    assertEquals(broker.published.at(-1)?.payload, { state: "ON" }, "publishes explicit ON");
 
-    // Partial / stale MQTT messages must not error or prematurely exit pending
-    runtime.handleDeviceMessage("studio_light_floalt", new TextEncoder().encode(JSON.stringify({ linkquality: 80 })));
-    assertEquals(runtime.getMachine("coupling", "studio_light_floalt_color_temp")?.sync?.state, "pending", "stays pending on partial MQTT message");
-    runtime.handleDeviceMessage("studio_light_floalt", new TextEncoder().encode(JSON.stringify({ color_temp: 454 })));
-    assertEquals(runtime.getMachine("coupling", "studio_light_floalt_color_temp")?.sync?.state, "pending", "stays pending on stale mismatching value");
+    const rapidOff = engine.sendEvent("coupling", "studio_light_floalt_state", { type: "ui:press", value: "OFF" });
+    assert(rapidOff.ok && rapidOff.value.sync?.pending === "OFF", "rapid OFF updates pending(OFF)");
+    await new Promise((r) => setTimeout(r, 5));
+    assertEquals(broker.published.at(-1)?.payload, { state: "OFF" }, "publishes explicit OFF");
 
-    // Matching MQTT confirmation settles to synced
-    runtime.handleDeviceMessage("studio_light_floalt", new TextEncoder().encode(JSON.stringify({ color_temp: 300 })));
-    const confirmed = runtime.getMachine("coupling", "studio_light_floalt_color_temp")!;
-    assertEquals(confirmed.sync?.state, "synced", "returns to synced on matching MQTT report");
-    assertEquals(confirmed.sync?.pending, undefined, "clears pending on confirm");
-    assertEquals(runtime.getDeviceStates().studio_light_floalt?.color_temp, 300, "deviceStates reflects confirmed value");
-
-    // 2. Rapid toggles: explicit ON/OFF intent is idempotent and ignores intermediate replies;
-    //    bare TOGGLE while pending flips pending instead of reading stale deviceStates.
-    const rapidOn = runtime.sendEvent("coupling", "studio_light_floalt_state", { type: "ui:press", value: "ON" });
-    assert(rapidOn.ok && rapidOn.value.sync?.state === "pending" && rapidOn.value.sync?.pending === "ON", "explicit ON enters pending(ON)");
-    assertEquals(publishedPayloads.at(-1)?.payload, { state: "ON" }, "ui:press with value=ON publishes explicit ON");
-    const rapidOff = runtime.sendEvent("coupling", "studio_light_floalt_state", { type: "ui:press", value: "OFF" });
-    assert(rapidOff.ok && rapidOff.value.sync?.state === "pending" && rapidOff.value.sync?.pending === "OFF", "rapid OFF updates pending(OFF)");
-    assertEquals(publishedPayloads.at(-1)?.payload, { state: "OFF" }, "ui:press with value=OFF publishes explicit OFF");
-    // Stale ON reply from first click must NOT prematurely settle second click
-    runtime.handleDeviceMessage("studio_light_floalt", new TextEncoder().encode(JSON.stringify({ state: "ON" })));
-    assertEquals(runtime.getMachine("coupling", "studio_light_floalt_state")?.sync?.state, "pending", "stays pending(OFF) on stale ON reply");
-    runtime.handleDeviceMessage("studio_light_floalt", new TextEncoder().encode(JSON.stringify({ state: "OFF" })));
-    assertEquals(runtime.getMachine("coupling", "studio_light_floalt_state")?.sync?.state, "synced", "settles to synced on matching OFF reply");
+    broker.deliver("zigbee2mqtt/studio_light_floalt", { state: "ON" });
+    assertEquals(engine.getMachine("coupling", "studio_light_floalt_state")?.sync?.state, "pending", "stale ON reply does not settle pending(OFF)");
+    broker.deliver("zigbee2mqtt/studio_light_floalt", { state: "OFF" });
+    assertEquals(engine.getMachine("coupling", "studio_light_floalt_state")?.sync?.state, "synced", "matching OFF confirms");
 
     // Bare TOGGLE twice before reply flips pending ON -> OFF
-    const bare1 = runtime.sendEvent("coupling", "studio_light_floalt_state", { type: "ui:press" });
-    assert(bare1.ok && bare1.value.sync?.pending === "ON", "first bare TOGGLE from OFF expects ON");
-    const bare2 = runtime.sendEvent("coupling", "studio_light_floalt_state", { type: "ui:press" });
-    assert(bare2.ok && bare2.value.sync?.pending === "OFF", "second bare TOGGLE while pending(ON) flips expectation to OFF");
-    runtime.handleDeviceMessage("studio_light_floalt", new TextEncoder().encode(JSON.stringify({ state: "ON" })));
-    assertEquals(runtime.getMachine("coupling", "studio_light_floalt_state")?.sync?.state, "pending", "first reply does not prematurely settle second TOGGLE");
-    runtime.handleDeviceMessage("studio_light_floalt", new TextEncoder().encode(JSON.stringify({ state: "OFF" })));
-    assertEquals(runtime.getMachine("coupling", "studio_light_floalt_state")?.sync?.state, "synced", "second TOGGLE confirms on OFF");
-    // Leave light ON for subsequent tests
-    runtime.handleDeviceMessage("studio_light_floalt", new TextEncoder().encode(JSON.stringify({ state: "ON" })));
+    const bare1 = engine.sendEvent("coupling", "studio_light_floalt_state", { type: "ui:press" });
+    assert(bare1.ok && bare1.value.sync?.pending === "ON", "first bare TOGGLE expects ON");
+    const bare2 = engine.sendEvent("coupling", "studio_light_floalt_state", { type: "ui:press" });
+    assert(bare2.ok && bare2.value.sync?.pending === "OFF", "second bare TOGGLE while pending flips to OFF");
+    broker.deliver("zigbee2mqtt/studio_light_floalt", { state: "ON" });
+    assertEquals(engine.getMachine("coupling", "studio_light_floalt_state")?.sync?.state, "pending", "first reply does not settle second bare TOGGLE");
+    broker.deliver("zigbee2mqtt/studio_light_floalt", { state: "OFF" });
+    assertEquals(engine.getMachine("coupling", "studio_light_floalt_state")?.sync?.state, "synced", "second bare TOGGLE settles on OFF");
 
-    // 3. Fast revert on zigbee2mqtt/bridge/logging error; error persists past revert badge until dismissed
-    runtime.sendEvent("coupling", "studio_light_floalt_color_temp", { type: "ui:set", value: 260 });
-    assertEquals(runtime.getMachine("coupling", "studio_light_floalt_color_temp")?.sync?.state, "pending", "enters pending before Z2M error");
-    runtime.handleBridgeLogging(
-      new TextEncoder().encode(
-        JSON.stringify({
-          level: "error",
-          message: "z2m: Publish 'set' 'color_temp' to 'studio_light_floalt' failed: 'Error: ZCL command failed (Status 'UNSUPPORTED_ATTRIBUTE')'",
-        }),
-      ),
-    );
-    const errored = runtime.getMachine("coupling", "studio_light_floalt_color_temp")!;
-    assertEquals(errored.sync?.state, "reverted", "Z2M bridge error immediately transitions to reverted");
-    assertEquals(errored.sync?.pending, undefined, "clears pending on Z2M error");
+    // 4. Z2M bridge/logging ZCL error classifies failure, includes OTA/state facts, persists past revert, clears on dismiss
+    engine.sendEvent("coupling", "studio_light_floalt_color_temp", { type: "ui:set", value: 260 });
+    broker.deliver("zigbee2mqtt/bridge/logging", { level: "info", message: "Publish 'set' to 'studio_light_floalt' failed" });
+    assertEquals(engine.getMachine("coupling", "studio_light_floalt_color_temp")?.sync?.state, "pending", "ignores non-error bridge logs");
+    broker.deliver("zigbee2mqtt/bridge/logging", {
+      level: "error",
+      message: "z2m: Publish 'set' 'color_temp' to 'studio_light_floalt' failed: 'Error: ZCL command failed (Status 'UNSUPPORTED_ATTRIBUTE')'",
+    });
+    const errored = engine.getMachine("coupling", "studio_light_floalt_color_temp")!;
+    assertEquals(errored.sync?.state, "reverted", "bridge error immediately transitions to reverted");
     assertEquals(errored.sync?.error?.code, "UNSUPPORTED_ATTRIBUTE", "classifies ZCL status code");
-    assert(errored.sync?.error?.facts.includes("tried color_temp=260") === true, "records attempted value in facts");
-    assertEquals(runtime.getDeviceStates().studio_light_floalt?.color_temp, 300, "confirmed device state stays intact");
+    assert(errored.sync?.error?.facts.includes("tried color_temp=260") === true, "includes attempted value");
+    assert(errored.sync?.error?.facts.includes("state=OFF") === true, "includes device state");
+    assert(errored.sync?.error?.facts.some((f) => f.includes("OTA available (304182642 -> 587757105)")) === true, "includes OTA update info");
     await new Promise((r) => setTimeout(r, 85));
-    const afterRevertHold = runtime.getMachine("coupling", "studio_light_floalt_color_temp")!;
-    assertEquals(afterRevertHold.sync?.state, "synced", "reverted badge relaxes back to synced after hold");
-    assertEquals(afterRevertHold.sync?.error?.code, "UNSUPPORTED_ATTRIBUTE", "preserves failure diagnosis until dismissed");
-    const dismissed = runtime.sendEvent("coupling", "studio_light_floalt_color_temp", { type: "sync:dismiss" });
-    assert(dismissed.ok && dismissed.value.sync?.error === undefined, "sync:dismiss clears persisted failure diagnosis");
+    const persisted = engine.getMachine("coupling", "studio_light_floalt_color_temp")!;
+    assertEquals(persisted.sync?.state, "synced", "reverted pill relaxes back to synced");
+    assertEquals(persisted.sync?.error?.code, "UNSUPPORTED_ATTRIBUTE", "diagnosis persists until dismissed");
+    const dismissed = engine.sendEvent("coupling", "studio_light_floalt_color_temp", { type: "sync:dismiss" });
+    assert(dismissed.ok && dismissed.value.sync?.error === undefined, "sync:dismiss clears diagnosis");
 
-    // 4. Silent drop / hardware clamping reverts after confirmDelay
-    runtime.sendEvent("coupling", "studio_light_floalt_color_temp", { type: "ui:set", value: 240 });
-    runtime.handleDeviceMessage("studio_light_floalt", new TextEncoder().encode(JSON.stringify({ color_temp: 250 })));
-    assertEquals(runtime.getMachine("coupling", "studio_light_floalt_color_temp")?.sync?.state, "pending", "clamped value does not match 240 yet");
+    // 5. Silent drop / hardware clamping reverts after confirmDelay with OFF-state hint
+    engine.sendEvent("coupling", "studio_light_floalt_color_temp", { type: "ui:set", value: 240 });
+    broker.deliver("zigbee2mqtt/studio_light_floalt", { color_temp: 250 });
     await new Promise((r) => setTimeout(r, 85));
-    const timedOut = runtime.getMachine("coupling", "studio_light_floalt_color_temp")!;
+    const timedOut = engine.getMachine("coupling", "studio_light_floalt_color_temp")!;
     assertEquals(timedOut.sync?.state, "reverted", "times out into reverted");
-    assertEquals(timedOut.sync?.pending, undefined, "clears pending on timeout");
     assertEquals(timedOut.sync?.error?.code, "NO_CONFIRMATION", "classifies timeout as NO_CONFIRMATION");
-    assertEquals(runtime.getDeviceStates().studio_light_floalt?.color_temp, 250, "reconciles to actual hardware-clamped value");
+    assert(timedOut.sync?.error?.hint.includes("while OFF") === true, "includes OFF-state hint");
+    assertEquals(engine.getDeviceStates().studio_light_floalt?.color_temp, 250, "reconciles to hardware-clamped value");
     await new Promise((r) => setTimeout(r, 85));
-    assertEquals(runtime.getMachine("coupling", "studio_light_floalt_color_temp")?.sync?.state, "synced", "timeout revert settles back to synced");
+    engine.sendEvent("coupling", "studio_light_floalt_color_temp", { type: "sync:dismiss" });
 
-    // 5. Async MQTT publish failure immediately reverts
-    failPublish = true;
-    runtime.sendEvent("coupling", "studio_light_floalt_color_temp", { type: "ui:set", value: 350 });
+    // 6. Async broker publish failure immediately reverts
+    broker.setFailPublish(true);
+    engine.sendEvent("coupling", "studio_light_floalt_color_temp", { type: "ui:set", value: 350 });
     await new Promise((r) => setTimeout(r, 15));
-    const pubFailed = runtime.getMachine("coupling", "studio_light_floalt_color_temp")!;
-    assertEquals(pubFailed.sync?.state, "reverted", "MQTT publish error reverts coupling");
-    assertEquals(pubFailed.sync?.error?.code, "MQTT_ERROR", "classifies publish failure as MQTT_ERROR");
-    assert(pubFailed.sync?.error?.raw.includes("broker offline") === true, "captures raw publish error");
-    failPublish = false;
+    const pubFailed = engine.getMachine("coupling", "studio_light_floalt_color_temp")!;
+    assertEquals(pubFailed.sync?.state, "reverted", "publish error reverts coupling");
+    assertEquals(pubFailed.sync?.error?.code, "MQTT_ERROR", "classifies as MQTT_ERROR");
+    broker.setFailPublish(false);
     await new Promise((r) => setTimeout(r, 85));
-    runtime.sendEvent("coupling", "studio_light_floalt_color_temp", { type: "sync:dismiss" });
+    engine.sendEvent("coupling", "studio_light_floalt_color_temp", { type: "sync:dismiss" });
 
-    // 6. Trajectories publishing to the same device do not falsely put coupling into pending,
-    //    and failed trajectory publishes clear onlyWhenOn dedupe so retries go through.
-    assert((await runtime.saveMachineYaml("trajectory", "studio_light_floalt_evening", STUDIO_EVENING_YAML)).ok, "saved trajectory");
-    assertEquals(runtime.getMachine("coupling", "studio_light_floalt_color_temp")?.sync?.state, "synced", "trajectory publish does not mark UI coupling pending");
-    const callsBeforeDedupedTick = publishCalls;
-    runtime.tick();
-    assertEquals(publishCalls, callsBeforeDedupedTick, "identical trajectory step stays deduped while healthy");
-    // Simulate Z2M failure on trajectory device: next tick must re-publish instead of staying deduped
-    runtime.handleBridgeLogging(
-      new TextEncoder().encode(
-        JSON.stringify({
-          level: "error",
-          message: "z2m: Publish 'set' 'color_temp' to 'studio_light_floalt' failed: 'Error: TIMEOUT'",
-        }),
-      ),
-    );
-    const callsBeforeRetry = publishCalls;
-    runtime.tick();
-    assertEquals(publishCalls, callsBeforeRetry + 1, "trajectory retries publish after bridge error clears onlyWhenOn dedupe");
+    // 7. Trajectories isolate UI coupling sync and recover onlyWhenOn dedupe after bridge errors
+    broker.deliver("zigbee2mqtt/studio_light_floalt", { state: "ON" });
+    assert((await engine.saveMachineYaml("trajectory", "studio_light_floalt_evening", STUDIO_EVENING_YAML)).ok, "saved trajectory");
+    await new Promise((r) => setTimeout(r, 5));
+    assertEquals(engine.getMachine("coupling", "studio_light_floalt_color_temp")?.sync?.state, "synced", "trajectory does not mark coupling pending");
+    const countBeforeDedup = broker.published.length;
+    engine.tick();
+    await new Promise((r) => setTimeout(r, 5));
+    assertEquals(broker.published.length, countBeforeDedup, "dedupes identical trajectory step");
+    broker.deliver("zigbee2mqtt/bridge/logging", {
+      level: "error",
+      message: "z2m: Publish 'set' 'color_temp' to 'studio_light_floalt' failed: 'Error: TIMEOUT'",
+    });
+    engine.tick();
+    await new Promise((r) => setTimeout(r, 5));
+    assertEquals(broker.published.length, countBeforeDedup + 1, "retries trajectory step after bridge error clears dedupe");
 
-    // 7. SSE /api/events streams initial state and live transitions, HTML surfaces OTA & Zigbee2MQTT link
-    runtime.handleDeviceMessage(
-      "studio_light_floalt",
-      new TextEncoder().encode(JSON.stringify({ update: { state: "available", installed_version: 1, latest_version: 2 } })),
-    );
-    const app = createApp(runtime, { getBrokerState: () => "connected", zigbeeUrl: "https://zigbee.homelab.xyz" });
+    // 8. SSE /api/events + POST /event share monotonic seq and pre-computed deviceSummaries
+    const app = createApp(engine, { zigbeeUrl: "https://zigbee.homelab.xyz" });
     const htmlPage = await (await app.request("/")).text();
-    assert(htmlPage.includes("https://zigbee.homelab.xyz"), "renders Zigbee2MQTT link when configured");
-    assert(htmlPage.includes("OTA available (1 -&gt; 2)"), "surfaces OTA update availability on device card");
-    assert(htmlPage.includes("Raw error"), "renders collapsible raw error panel");
-    assert(htmlPage.includes("streamState: 'connecting'"), "tracks browser SSE connection state");
-    assert(htmlPage.includes("inFlight: 0"), "tracks overlapping requests with inFlight counter");
-    assert(htmlPage.includes("phase: 'idle'"), "uses explicit idle/dragging/submitting control phases");
+    const initialMatch = /<script type="application\/json" id="initial-state">([\s\S]*?)<\/script>/.exec(htmlPage);
+    assert(initialMatch !== null, "embeds initial-state JSON");
+    const pageInitial = JSON.parse(initialMatch![1]!) as InitialPayload;
+    assertEquals(
+      pageInitial.snapshot.deviceSummaries.studio_light_floalt?.otaLabel,
+      "OTA available (304182642 -> 587757105)",
+      "embeds OTA badge in device summary",
+    );
+
     const abort = new AbortController();
     const sseRes = await app.request("/api/events", { signal: abort.signal });
     assertEquals(sseRes.status, 200, "GET /api/events returns 200");
-    assert(sseRes.headers.get("content-type")?.includes("text/event-stream") === true, "serves text/event-stream");
     const reader = sseRes.body!.getReader();
     const decoder = new TextDecoder();
-
-    const readEvent = async (): Promise<Record<string, unknown>> => {
+    const readEvent = async (): Promise<LiveStateSnapshot> => {
       let buf = "";
       while (!buf.includes("\n\n")) {
         const chunk = await reader.read();
@@ -667,37 +662,27 @@ Deno.test("Universal runtime sync FSM wraps minimal couplings, reverts on Z2M er
         buf += decoder.decode(chunk.value, { stream: true });
       }
       const dataLine = buf.split("\n").find((l) => l.startsWith("data:"))!;
-      return JSON.parse(dataLine.slice("data:".length).trim()) as Record<string, unknown>;
+      return JSON.parse(dataLine.slice("data:".length).trim()) as LiveStateSnapshot;
     };
 
     const first = await readEvent();
-    const firstStates = first.deviceStates as Record<string, Record<string, unknown>>;
-    assertEquals(firstStates.studio_light_floalt?.color_temp, 250, "SSE sends initial confirmed state");
-    assert(typeof first.seq === "number", "SSE snapshot includes monotonic seq");
-
     const postRes = await app.request("/api/machines/coupling/studio_light_floalt_color_temp/event", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ type: "ui:set", value: 400 }),
     });
-    const postBody = await postRes.json() as { readonly snapshot?: { readonly seq?: number } };
-    assert(
-      typeof postBody.snapshot?.seq === "number" && postBody.snapshot.seq > (first.seq as number),
-      "POST /event returns atomic snapshot with higher seq",
-    );
-    const second = await readEvent();
-    const secondMachines = second.machines as Record<string, { readonly sync?: { readonly state: string; readonly pending?: unknown } }>;
-    assertEquals(secondMachines["coupling:studio_light_floalt_color_temp"]?.sync?.state, "pending", "SSE pushes pending state");
-    assertEquals(secondMachines["coupling:studio_light_floalt_color_temp"]?.sync?.pending, 400, "SSE pushes pending value");
-    assert((second.seq as number) > (first.seq as number), "SSE seq strictly increases on transition");
+    const postBody = await postRes.json() as { readonly snapshot?: LiveStateSnapshot };
+    assert(postBody.snapshot !== undefined && postBody.snapshot.seq > first.seq, "POST returns snapshot with higher seq");
 
-    runtime.handleDeviceMessage("studio_light_floalt", new TextEncoder().encode(JSON.stringify({ color_temp: 400 })));
+    const second = await readEvent();
+    const secondColorTemp = second.couplings.find((m) => m.id === "studio_light_floalt_color_temp");
+    assertEquals(secondColorTemp?.sync?.state, "pending", "SSE pushes pending");
+    assertEquals(secondColorTemp?.sync?.pending, 400, "SSE pushes pending value");
+
+    broker.deliver("zigbee2mqtt/studio_light_floalt", { color_temp: 400 });
     const third = await readEvent();
-    const thirdMachines = third.machines as Record<string, { readonly sync?: { readonly state: string } }>;
-    const thirdStates = third.deviceStates as Record<string, Record<string, unknown>>;
-    assertEquals(thirdMachines["coupling:studio_light_floalt_color_temp"]?.sync?.state, "synced", "SSE pushes synced state");
-    assertEquals(thirdStates.studio_light_floalt?.color_temp, 400, "SSE pushes confirmed device value");
-    assert((third.seq as number) > (second.seq as number), "SSE seq strictly increases on confirmation");
+    assertEquals(third.deviceStates.studio_light_floalt?.color_temp, 400, "SSE pushes confirmed device value");
+    assert(third.seq > second.seq, "SSE seq strictly increases");
 
     abort.abort();
     await reader.cancel();
@@ -706,92 +691,164 @@ Deno.test("Universal runtime sync FSM wraps minimal couplings, reverts on Z2M er
   }
 });
 
-Deno.test("Broker lifecycle FSM enforces loading -> connecting -> subscribing -> connected and gates publish", async () => {
+Deno.test("Engine broker lifecycle enforces loading -> connecting -> subscribing -> connected and gates publishes", async () => {
+  const dataDir = await Deno.makeTempDir({ prefix: "smarthome-broker-test-" });
   const time = Evolu.testCreateTime();
-  const { console: testConsole } = createBufferedConsole({ time }, { native: false });
-  const subscribed: string[] = [];
-  const published: { readonly topic: string; readonly payload: string }[] = [];
-  let savedHandlers: BrokerTransportHandlers | undefined;
-  let releaseSub: (() => void) | undefined;
-  let failSub = false;
-  let connectCalled = false;
+  const { console: testConsole, getLogs } = createBufferedConsole({ time }, { native: false });
+  const broker = createInMemoryBroker({ autoConnect: true });
+  broker.setHoldSubscribe(true);
 
-  const expectReject = async (fn: () => Promise<void>, substr: string, msg: string): Promise<void> => {
-    let failed = false;
-    try {
-      await fn();
-    } catch (cause) {
-      failed = true;
-      const text = cause instanceof Error ? cause.message : String(cause);
-      assert(text.includes(substr), `${msg}: expected "${substr}" in "${text}"`);
-    }
-    assert(failed, `${msg}: expected promise to reject`);
+  try {
+    using engine = createEngine({
+      time,
+      console: testConsole,
+      getLogs,
+      dataDir,
+      confirmDelay: "60ms",
+      revertDelay: "60ms",
+      transport: broker.transport,
+    });
+
+    // 1. Before start(): stays in loading and does not touch transport
+    assertEquals(engine.getBrokerState(), "loading", "starts in loading");
+    assertEquals(broker.getConnectCount(), 0, "does not connect before start()");
+
+    // 2. start(): loads disk, connects (synchronous onConnect), enters subscribing while SUBACK pending
+    assert((await engine.start()).ok, "start succeeds");
+    assertEquals(broker.getConnectCount(), 1, "connects once after disk load");
+    assertEquals(engine.getBrokerState(), "subscribing", "synchronous onConnect enters subscribing");
+
+    // 3. Publish while subscribing fails fast and reverts coupling
+    broker.deliver("zigbee2mqtt/bridge/devices", FLOALT_DEVICES_JSON);
+    const stateSug = engine.listSuggestions().find((s) => s.id === "studio_light_floalt_state")!;
+    assert((await engine.saveMachineYaml("coupling", stateSug.id, stateSug.yaml)).ok, "saved toggle coupling");
+    engine.sendEvent("coupling", stateSug.id, { type: "ui:press", value: "ON" });
+    await new Promise((r) => setTimeout(r, 15));
+    assertEquals(broker.published.length, 0, "gates publish before SUBACK");
+    assertEquals(engine.getMachine("coupling", stateSug.id)?.sync?.state, "reverted", "reverts coupling when broker is subscribing");
+    assertEquals(engine.getMachine("coupling", stateSug.id)?.sync?.error?.code, "MQTT_ERROR", "classifies pre-connected rejection as MQTT_ERROR");
+
+    // 4. Release SUBACK -> connected -> subscribes all 3 Z2M topics and allows publish
+    broker.releaseSub();
+    await new Promise((r) => setTimeout(r, 15));
+    assertEquals(engine.getBrokerState(), "connected", "enters connected after SUBACK");
+    assertEquals(
+      broker.subscribed,
+      ["zigbee2mqtt/bridge/devices", "zigbee2mqtt/bridge/logging", "zigbee2mqtt/+"],
+      "subscribes all Z2M topics",
+    );
+    engine.sendEvent("coupling", stateSug.id, { type: "ui:press", value: "ON" });
+    await new Promise((r) => setTimeout(r, 10));
+    assertEquals(broker.published.at(-1)?.payload, { state: "ON" }, "publishes once connected");
+
+    // 5. Close -> disconnected; failed subscribe on reconnect stays disconnected; clean reconnect recovers
+    broker.triggerClose();
+    assertEquals(engine.getBrokerState(), "disconnected", "enters disconnected on close");
+    broker.setHoldSubscribe(false);
+    broker.setFailSubscribe(true);
+    broker.triggerConnect();
+    await new Promise((r) => setTimeout(r, 15));
+    assertEquals(engine.getBrokerState(), "disconnected", "subscribe failure keeps broker disconnected");
+
+    broker.setFailSubscribe(false);
+    broker.subscribed.length = 0;
+    broker.triggerConnect();
+    await new Promise((r) => setTimeout(r, 15));
+    assertEquals(engine.getBrokerState(), "connected", "clean reconnect re-subscribes and reaches connected");
+    assertEquals(broker.subscribed.length, 3, "re-subscribes all 3 Z2M topics on reconnect");
+  } finally {
+    await Deno.remove(dataDir, { recursive: true });
+  }
+});
+
+Deno.test("Client controller enforces monotonic snapshots, control display, slider/select FSMs, and formatting", () => {
+  const baseSnap: LiveStateSnapshot = {
+    seq: 5,
+    brokerState: "connected",
+    brokerConnected: true,
+    world: { minute: 1200, sunsetMinute: 960, time: "20:00", sunset: "16:00", timeZone: "Europe/Vienna" },
+    devices: [],
+    deviceStates: { lamp: { state: "OFF", color_temp: 454 } },
+    deviceSummaries: {},
+    couplings: [],
+    trajectories: [],
+    suggestions: [],
+    logs: [],
   };
 
-  using broker = createBrokerLifecycle({
-    console: testConsole,
-    onMessage: (): void => undefined,
-    transport: {
-      connect: (handlers) => {
-        connectCalled = true;
-        savedHandlers = handlers;
-        // Simulate loopback MQTT firing connect synchronously before connect() returns.
-        handlers.onConnect();
-        return {
-          subscribe: async (topic: string): Promise<void> => {
-            if (failSub) throw new Error("SUBACK denied");
-            subscribed.push(topic);
-            if (releaseSub === undefined) {
-              await new Promise<void>((resolve) => {
-                releaseSub = resolve;
-              });
-            }
-          },
-          publish: async (topic: string, payload: string): Promise<void> => {
-            published.push({ topic, payload });
-          },
-        };
-      },
-    },
-  });
+  assertEquals(applySnapshot(baseSnap, { ...baseSnap, seq: 4 }).seq, 5, "ignores stale snapshot seq");
+  assertEquals(applySnapshot(baseSnap, { ...baseSnap, seq: 5 }).seq, 5, "ignores duplicate snapshot seq");
+  assertEquals(applySnapshot(baseSnap, undefined).seq, 5, "ignores undefined snapshot");
+  assertEquals(applySnapshot(baseSnap, { ...baseSnap, seq: 6 }).seq, 6, "accepts strictly newer snapshot seq");
 
-  // 1. Starts in loading: cannot connect or publish yet
-  assertEquals(broker.getState(), "loading", "starts in loading");
-  assert(!connectCalled, "does not connect before disk load finishes");
-  await expectReject(() => broker.publish("lamp", { state: "ON" }), "loading", "rejects publish while loading");
+  assertEquals(
+    formatHeaderStatus(baseSnap, "live"),
+    "Europe/Vienna 20:00 · sunset 16:00 · broker connected",
+    "formats live header status without stream suffix",
+  );
+  assertEquals(
+    formatHeaderStatus(baseSnap, "reconnecting"),
+    "Europe/Vienna 20:00 · sunset 16:00 · broker connected · stream reconnecting",
+    "appends stream state when not live",
+  );
 
-  // 2. Disk load completes -> connecting -> immediate synchronous onConnect -> subscribing
-  await broker.start(async () => {
-    await Promise.resolve();
-  });
-  assert(connectCalled, "connects after disk load");
-  assertEquals(broker.getState(), "subscribing", "synchronous onConnect enters subscribing");
-  await expectReject(() => broker.publish("lamp", { state: "ON" }), "subscribing", "rejects publish before SUBACK");
+  const toggleMachine: MachineView = {
+    id: MachineId.orThrow("lamp_state"),
+    kind: "coupling",
+    description: "Toggle lamp",
+    stateValue: "ready",
+    stateLabel: "ready",
+    sync: { state: "pending", pending: "ON", error: undefined },
+    enabled: undefined,
+    control: { type: "toggle", device: "lamp", property: "state", event: "ui:press", label: "Lamp state", stateful: true },
+    definition: { id: "lamp_state", initial: "ready", states: { ready: { on: { "ui:press": { actions: [{ type: "publish" }] } } } } },
+    yaml: "",
+  };
+  assertEquals(computeControlDisplay(toggleMachine, baseSnap.deviceStates.lamp), "ON", "prefers pending value while pending");
+  assertEquals(formatCouplingBadge(toggleMachine), "pending", "omits ready prefix on coupling badge");
+  assertEquals(
+    formatCouplingBadge({ ...toggleMachine, stateLabel: "active" }),
+    "active · pending",
+    "combines non-ready stateLabel with sync state",
+  );
+  assertEquals(
+    computeControlDisplay({ ...toggleMachine, sync: { state: "synced", pending: undefined, error: undefined } }, baseSnap.deviceStates.lamp),
+    "OFF",
+    "falls back to confirmed device state when synced",
+  );
+  assertEquals(computeToggleNext("ON"), "OFF", "toggle next from ON is OFF");
+  assertEquals(computeToggleNext("OFF"), "ON", "toggle next from OFF is ON");
+  assertEquals(computeToggleNext("TOGGLE"), undefined, "toggle next from unknown/TOGGLE is undefined");
 
-  // 3. Subscriptions complete -> connected -> publish succeeds
-  releaseSub!();
-  await new Promise((r) => setTimeout(r, 10));
-  assertEquals(broker.getState(), "connected", "enters connected after all topics subscribed");
-  assertEquals(subscribed, [...BROKER_TOPICS], "subscribes to all required broker topics");
-  await broker.publish("lamp", { state: "ON" });
-  assertEquals(published.at(-1), { topic: "zigbee2mqtt/lamp/set", payload: '{"state":"ON"}' }, "publishes when connected");
+  // Slider FSM: idle -> dragging -> submitting -> idle, cancel only from dragging
+  let slider = transitionSlider({ phase: "idle" }, { type: "input", value: 300 });
+  assertEquals(slider, { phase: "dragging", draft: 300 }, "slider enters dragging on input");
+  slider = transitionSlider(slider, { type: "commit", value: 320 });
+  assertEquals(slider, { phase: "submitting", draft: 320 }, "slider enters submitting on commit");
+  slider = transitionSlider(slider, { type: "cancel" });
+  assertEquals(slider, { phase: "submitting", draft: 320 }, "cancel does not abort submitting");
+  slider = transitionSlider(slider, { type: "settled" });
+  assertEquals(slider, { phase: "idle" }, "slider returns to idle when settled");
+  assertEquals(
+    transitionSlider(transitionSlider({ phase: "idle" }, { type: "input", value: 280 }), { type: "cancel" }),
+    { phase: "idle" },
+    "cancel from dragging returns to idle",
+  );
 
-  // 4. Close -> disconnected -> publish rejected
-  savedHandlers!.onClose();
-  assertEquals(broker.getState(), "disconnected", "enters disconnected on close");
-  await expectReject(() => broker.publish("lamp", { state: "OFF" }), "disconnected", "rejects publish while disconnected");
+  // Select FSM: idle -> dirty -> reset -> idle, edit back to current returns idle
+  let sel = transitionSelect({ phase: "idle" }, { type: "edit", value: "warm", current: "cool" });
+  assertEquals(sel, { phase: "dirty", draft: "warm" }, "select enters dirty when draft differs");
+  sel = transitionSelect(sel, { type: "edit", value: "cool", current: "cool" });
+  assertEquals(sel, { phase: "idle" }, "select returns to idle when edited back to current");
+  sel = transitionSelect({ phase: "idle" }, { type: "edit", value: "warm", current: "cool" });
+  sel = transitionSelect(sel, { type: "commit", value: "warm" });
+  assertEquals(sel, { phase: "submitting", draft: "warm" }, "select enters submitting on commit");
+  sel = transitionSelect(sel, { type: "settled" });
+  assertEquals(sel, { phase: "idle" }, "select returns to idle when settled");
 
-  // 5. Subscribe failure keeps broker disconnected instead of falsely connected
-  failSub = true;
-  savedHandlers!.onConnect();
-  await new Promise((r) => setTimeout(r, 10));
-  assertEquals(broker.getState(), "disconnected", "subscribe failure returns to disconnected");
-
-  // 6. Clean reconnect re-subscribes all topics and returns to connected
-  failSub = false;
-  subscribed.length = 0;
-  savedHandlers!.onConnect();
-  await new Promise((r) => setTimeout(r, 10));
-  assertEquals(broker.getState(), "connected", "reconnect re-subscribes and reaches connected");
-  assertEquals(subscribed, [...BROKER_TOPICS], "re-subscribes all topics on reconnect");
+  assertEquals(
+    summarizeTransitions(toggleMachine.definition.states!.ready!),
+    ["ui:press -> (publish)"],
+    "summarizes action-only transitions",
+  );
 });
