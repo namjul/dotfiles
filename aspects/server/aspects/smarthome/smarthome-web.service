@@ -12,6 +12,7 @@ Environment=DATA_DIR=/root/.local/share/smarthome
 Environment=SMARTHOME_TZ={{ vars.SMARTHOME_TZ }}
 Environment=SMARTHOME_LAT={{ vars.SMARTHOME_LAT }}
 Environment=SMARTHOME_LON={{ vars.SMARTHOME_LON }}
+Environment=ZIGBEE_URL=https://zigbee.{{ vars.DNS_DOMAIN }}
 Environment=PORT=8093
 ExecStart=/root/.local/bin/mise exec deno -- deno run --allow-net --allow-env --allow-read --allow-write=/root/.local/share/smarthome server.ts
 NoNewPrivileges=yes

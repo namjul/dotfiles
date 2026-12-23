@@ -22,6 +22,7 @@ import tailwindScript from "@tailwindcss/browser" with { type: "text" };
 import alpineScript from "alpinejs/dist/cdn.min.js" with { type: "text" };
 import { Hono, type MiddlewareHandler } from "hono";
 import { html, raw } from "hono/html";
+import { streamSSE } from "hono/streaming";
 import { connect, type MqttClient } from "mqtt";
 import * as SunCalc from "suncalc";
 import {
@@ -39,9 +40,14 @@ const DATA_DIR = Deno.env.get("DATA_DIR") ?? `${Deno.cwd()}/.state`;
 const TIME_ZONE = Deno.env.get("SMARTHOME_TZ") ?? "Europe/Vienna";
 const LATITUDE = Number(Deno.env.get("SMARTHOME_LAT") ?? "48.2082");
 const LONGITUDE = Number(Deno.env.get("SMARTHOME_LON") ?? "16.3738");
+const ZIGBEE_URL = Deno.env.get("ZIGBEE_URL") ?? "";
 const TIMEOUT_MS = 3000;
 const TICK_INTERVAL_MS = 5 * 60 * 1000;
 const MAX_LOG_ENTRIES = 100;
+const SSE_MAX_LOGS = 40;
+const COUPLING_CONFIRM_DELAY = "3s";
+const COUPLING_REVERT_DELAY = "3s";
+const SSE_KEEPALIVE_MS = 25_000;
 
 // ============================================================================
 // 2. Domain Codecs, Types & Errors (@evolu/common)
@@ -83,6 +89,7 @@ export interface ControlSpec {
   readonly property: string;
   readonly event: string;
   readonly label: string;
+  readonly stateful?: boolean | undefined;
   readonly min?: number | undefined;
   readonly max?: number | undefined;
   readonly unit?: string | undefined;
@@ -95,6 +102,7 @@ export interface DiscoveredDevice {
   readonly description: string;
   readonly vendor: string;
   readonly model: string;
+  readonly softwareBuildId?: string | undefined;
   readonly controls: ReadonlyArray<ControlSpec>;
   readonly inputs: ReadonlyArray<string>;
 }
@@ -108,16 +116,53 @@ export interface Suggestion {
   readonly yaml: string;
 }
 
+export type ControlSyncState = "synced" | "pending" | "reverted";
+
+export interface ControlSyncError {
+  readonly code: string;
+  readonly summary: string;
+  readonly hint: string;
+  readonly attempted: unknown;
+  readonly confirmed: unknown;
+  readonly facts: ReadonlyArray<string>;
+  readonly raw: string;
+}
+
+export interface ControlSyncView {
+  readonly state: ControlSyncState;
+  readonly pending: unknown;
+  readonly error: ControlSyncError | undefined;
+}
+
 export interface MachineView {
   readonly id: MachineId;
   readonly kind: MachineKind;
   readonly description: string;
   readonly stateValue: unknown;
   readonly stateLabel: string;
+  readonly sync: ControlSyncView | undefined;
   readonly enabled: boolean | undefined;
   readonly control: ControlSpec | undefined;
   readonly definition: MachineJSON;
   readonly yaml: string;
+}
+
+export interface LiveMachineState {
+  readonly stateLabel: string;
+  readonly sync: ControlSyncView | undefined;
+  readonly enabled: boolean | undefined;
+}
+
+export type BrokerState = "loading" | "connecting" | "subscribing" | "connected" | "disconnected";
+
+export interface LiveStateSnapshot {
+  readonly seq: number;
+  readonly brokerState: BrokerState;
+  readonly brokerConnected: boolean;
+  readonly world: WorldClock;
+  readonly deviceStates: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  readonly machines: Readonly<Record<string, LiveMachineState>>;
+  readonly logs: ReadonlyArray<LogEntry>;
 }
 
 export interface LogEntry {
@@ -160,6 +205,8 @@ export interface RuntimeDeps extends TimeDep, ConsoleDep, PublishDep {
   readonly timeZone?: string | undefined;
   readonly latitude?: number | undefined;
   readonly longitude?: number | undefined;
+  readonly confirmDelay?: string | undefined;
+  readonly revertDelay?: string | undefined;
 }
 
 interface ManagedMachine {
@@ -167,7 +214,11 @@ interface ManagedMachine {
   readonly kind: MachineKind;
   readonly yaml: string;
   readonly definition: MachineJSON;
+  readonly control: ControlSpec | undefined;
   readonly actor: AnyActor;
+  syncActor?: AnyActor | undefined;
+  unsubscribe?: (() => void) | undefined;
+  syncUnsubscribe?: (() => void) | undefined;
 }
 
 const formatMachineError = (error: MachineError): string => {
@@ -308,11 +359,12 @@ const collectExposes = (
       continue;
     }
 
+    const stateful = (access & 1) !== 0;
     const rawLabel = typeof entry.label === "string" ? entry.label : entry.property;
     const label = `${formatDeviceLabel(device)} ${rawLabel.toLowerCase()}`;
 
     if (entry.type === "binary") {
-      outControls.push({ type: "toggle", device, property: entry.property, event: "ui:press", label });
+      outControls.push({ type: "toggle", device, property: entry.property, event: "ui:press", label, stateful });
     } else if (entry.type === "numeric") {
       const presets = extractPresets(entry.presets);
       outControls.push({
@@ -321,6 +373,7 @@ const collectExposes = (
         property: entry.property,
         event: "ui:set",
         label,
+        stateful,
         ...(typeof entry.value_min === "number" ? { min: entry.value_min } : {}),
         ...(typeof entry.value_max === "number" ? { max: entry.value_max } : {}),
         ...(typeof entry.unit === "string" ? { unit: entry.unit } : {}),
@@ -329,7 +382,7 @@ const collectExposes = (
     } else if (entry.type === "enum" && Array.isArray(entry.values)) {
       const values = entry.values.filter((v): v is string => typeof v === "string");
       if (values.length > 0) {
-        outControls.push({ type: "select", device, property: entry.property, event: "ui:set", label, values });
+        outControls.push({ type: "select", device, property: entry.property, event: "ui:set", label, stateful, values });
       }
     }
   }
@@ -362,6 +415,9 @@ export const parseBridgeDevices = (payload: Uint8Array): Result<ReadonlyArray<Di
       description: typeof definition?.description === "string" ? definition.description : entry.friendly_name,
       vendor: typeof definition?.vendor === "string" ? definition.vendor : "",
       model: typeof definition?.model === "string" ? definition.model : "",
+      ...(typeof entry.software_build_id === "string" && entry.software_build_id.length > 0
+        ? { softwareBuildId: entry.software_build_id }
+        : {}),
       controls,
       inputs,
     });
@@ -369,7 +425,7 @@ export const parseBridgeDevices = (payload: Uint8Array): Result<ReadonlyArray<Di
   return ok(devices);
 };
 
-const buildCouplingMachine = (control: ControlSpec): MachineJSON => {
+export const buildCouplingMachine = (control: ControlSpec): MachineJSON => {
   const id = sanitizeId(`${control.device}_${control.property}`);
   if (control.type === "toggle") {
     return {
@@ -410,6 +466,238 @@ const buildCouplingMachine = (control: ControlSpec): MachineJSON => {
       },
     },
   };
+};
+
+export interface SyncTimingOptions {
+  readonly confirmDelay?: string | undefined;
+  readonly revertDelay?: string | undefined;
+}
+
+// Universal runtime FSM tracking UI intent against confirmed MQTT device state.
+export const createControlSyncMachine = (
+  device: string,
+  property: string,
+  options: SyncTimingOptions = {},
+): MachineJSON => {
+  const confirmDelay = options.confirmDelay ?? COUPLING_CONFIRM_DELAY;
+  const revertDelay = options.revertDelay ?? COUPLING_REVERT_DELAY;
+  const quotedProp = JSON.stringify(property);
+  const startPending = (reenter: boolean) => ({
+    target: "pending",
+    ...(reenter ? { reenter: true } : {}),
+    context: { pending: { "@expr": "event.value" }, attempted: { "@expr": "event.value" }, error: null },
+  });
+  const clearContext = { pending: null, attempted: null, error: null };
+
+  return {
+    id: sanitizeId(`sync_${device}_${property}`),
+    "@exprLang": "cel",
+    context: clearContext,
+    initial: "synced",
+    states: {
+      synced: {
+        on: {
+          "sync:publish": startPending(false),
+          "sync:dismiss": { context: clearContext },
+          [`mqtt:${device}`]: {
+            guard: {
+              "@expr": `context.error != null && ${quotedProp} in event && (context.attempted == "TOGGLE" || event[${quotedProp}] == context.attempted)`,
+            },
+            context: clearContext,
+          },
+        },
+      },
+      pending: {
+        on: {
+          "sync:publish": startPending(true),
+          [`mqtt:${device}`]: {
+            guard: {
+              "@expr": `${quotedProp} in event && (context.pending == "TOGGLE" || event[${quotedProp}] == context.pending)`,
+            },
+            target: "synced",
+            context: clearContext,
+          },
+          "mqtt:bridge:error": {
+            matches: { device },
+            target: "reverted",
+            context: {
+              pending: null,
+              attempted: { "@expr": "context.pending" },
+              error: { "@expr": "event.message" },
+            },
+          },
+        },
+        after: {
+          [confirmDelay]: {
+            target: "reverted",
+            context: {
+              pending: null,
+              attempted: { "@expr": "context.pending" },
+              error: "No confirmation from device",
+            },
+          },
+        },
+      },
+      reverted: {
+        on: {
+          "sync:publish": startPending(false),
+          "sync:dismiss": {
+            target: "synced",
+            context: clearContext,
+          },
+          [`mqtt:${device}`]: {
+            guard: {
+              "@expr": `${quotedProp} in event && (context.attempted == "TOGGLE" || event[${quotedProp}] == context.attempted)`,
+            },
+            target: "synced",
+            context: clearContext,
+          },
+        },
+        // Relax badge back to synced while preserving error/attempted until dismissed or retried.
+        after: {
+          [revertDelay]: {
+            target: "synced",
+          },
+        },
+      },
+    },
+  };
+};
+
+export interface FirmwareUpdateInfo {
+  readonly state: string;
+  readonly installedVersion?: number | undefined;
+  readonly latestVersion?: number | undefined;
+}
+
+export const extractFirmwareUpdate = (
+  deviceState: Readonly<Record<string, unknown>> | undefined,
+): FirmwareUpdateInfo | undefined => {
+  const update = deviceState?.update;
+  if (!isPlainObject(update) || typeof update.state !== "string") return undefined;
+  return {
+    state: update.state,
+    ...(typeof update.installed_version === "number" ? { installedVersion: update.installed_version } : {}),
+    ...(typeof update.latest_version === "number" ? { latestVersion: update.latest_version } : {}),
+  };
+};
+
+const ZCL_STATUS_RE = /Status '([A-Z0-9_]+)'/i;
+const UNREACHABLE_RE = /\b(TIMEOUT|NO_NETWORK_ROUTE|MAC_NO_ACK|Data request failed|SRSP)\b/i;
+
+const formatDiagnosticValue = (value: unknown): string =>
+  value === undefined || value === null ? "unset" : String(value);
+
+export const diagnoseControlFailure = (params: {
+  readonly property: string;
+  readonly attempted: unknown;
+  readonly deviceState: Readonly<Record<string, unknown>> | undefined;
+  readonly rawError: string;
+}): ControlSyncError => {
+  const { property, attempted, deviceState, rawError } = params;
+  const confirmed = deviceState?.[property];
+
+  const zclMatch = ZCL_STATUS_RE.exec(rawError);
+  const zclStatus = zclMatch?.[1]?.toUpperCase();
+  const unreachableMatch = UNREACHABLE_RE.exec(rawError);
+
+  let code = "DEVICE_ERROR";
+  let summary = "Device rejected command";
+  let hint = "Inspect the raw Zigbee2MQTT error below.";
+
+  if (zclStatus === "UNSUPPORTED_ATTRIBUTE" || zclStatus === "UNSUPPORTED_CLUSTER") {
+    code = zclStatus;
+    summary = `Unsupported by device firmware (${zclStatus})`;
+    hint = "Device firmware rejected this attribute. Check firmware OTA in Zigbee2MQTT or remove this coupling.";
+  } else if (zclStatus === "READ_ONLY") {
+    code = zclStatus;
+    summary = "Read-only attribute (READ_ONLY)";
+    hint = "The device does not allow writing this property.";
+  } else if (zclStatus === "INVALID_VALUE" || zclStatus === "INVALID_DATA_TYPE") {
+    code = zclStatus;
+    summary = `Rejected value (${zclStatus})`;
+    hint = "Value is outside the range or type accepted by the device.";
+  } else if (unreachableMatch?.[1] !== undefined || zclStatus === "TIMEOUT") {
+    code = (zclStatus ?? unreachableMatch?.[1] ?? "UNREACHABLE").toUpperCase().replace(/\s+/g, "_");
+    summary = `Device unreachable (${code})`;
+    hint = "Check wall power, Zigbee link quality/range, or whether a battery device is asleep.";
+  } else if (rawError.startsWith("MQTT publish failed:")) {
+    code = "MQTT_ERROR";
+    summary = "Broker publish failed";
+    hint = "Check Mosquitto broker connectivity.";
+  } else if (rawError === "No confirmation from device") {
+    code = "NO_CONFIRMATION";
+    summary = "No confirmation from device";
+    if (deviceState?.state === "OFF" && property !== "state") {
+      hint = "Device stayed silent while OFF. Many Zigbee lights ignore this property when turned off, or clamp/drop the write.";
+    } else if (confirmed !== undefined && confirmed !== attempted) {
+      hint = "Device did not confirm the requested value; it may have clamped or ignored the write.";
+    } else {
+      hint = "No matching state arrived within 3s. The device may be unreachable, sleeping, or ignoring writes.";
+    }
+  }
+
+  const facts: string[] = [
+    `tried ${property}=${formatDiagnosticValue(attempted)}`,
+    `confirmed: ${formatDiagnosticValue(confirmed)}`,
+  ];
+  if (typeof deviceState?.state === "string" && property !== "state") {
+    facts.push(`state=${deviceState.state}`);
+  }
+  if (typeof deviceState?.linkquality === "number") {
+    facts.push(`linkquality=${deviceState.linkquality}`);
+  }
+  const fw = extractFirmwareUpdate(deviceState);
+  if (fw?.state === "available") {
+    facts.push(
+      fw.installedVersion !== undefined && fw.latestVersion !== undefined
+        ? `OTA available (${fw.installedVersion} -> ${fw.latestVersion})`
+        : "OTA available",
+    );
+  } else if (fw?.state === "updating") {
+    facts.push("OTA updating");
+  }
+
+  return {
+    code,
+    summary,
+    hint,
+    attempted,
+    confirmed,
+    facts,
+    raw: rawError,
+  };
+};
+
+export interface BridgeLogError {
+  readonly device: string;
+  readonly message: string;
+}
+
+const PUBLISH_ERROR_RE = /Publish 'set' .*? to '([^']+)' failed/i;
+
+export const parseBridgeLogError = (
+  payload: Uint8Array,
+  knownDevices: ReadonlyArray<string>,
+): BridgeLogError | undefined => {
+  const decoded = trySync(
+    () => JSON.parse(new TextDecoder().decode(payload)) as unknown,
+    () => undefined,
+  );
+  if (!decoded.ok || !isPlainObject(decoded.value)) return undefined;
+  if (decoded.value.level !== "error" || typeof decoded.value.message !== "string") return undefined;
+
+  const message = decoded.value.message;
+  const match = PUBLISH_ERROR_RE.exec(message);
+  if (match?.[1]) {
+    return { device: match[1], message };
+  }
+  for (const device of knownDevices) {
+    if (message.includes(`'${device}'`) || message.includes(`"${device}"`)) {
+      return { device, message };
+    }
+  }
+  return undefined;
 };
 
 // Suggestions are strictly 1-parameter -> 1-control couplings implied by device exposes.
@@ -514,30 +802,116 @@ export const createRuntime = (deps: RuntimeDeps) => {
   const deviceStates = new Map<string, Record<string, unknown>>();
   // Deduplicates repeated onlyWhenOn publishes during multi-second Zigbee transitions.
   const lastOnlyWhenOn = new Map<string, string>();
+  const listeners = new Set<() => void>();
   let discoveredDevices: ReadonlyArray<DiscoveredDevice> = [];
+  let seq = 0;
+  let notifyDepth = 0;
+  let notifyDirty = false;
+  let activeEvent: (Readonly<Record<string, unknown>> & { readonly type: string }) | undefined;
 
   const keyOf = (kind: MachineKind, id: string): string => `${kind}:${id}`;
   const getWorld = (): WorldClock => computeWorldClock(new Date(deps.time.now()), latitude, longitude, timeZone);
 
-  const emitPublish = (device: string, payload: Readonly<Record<string, unknown>>): void => {
-    const current = deviceStates.get(device) ?? {};
-    const next: Record<string, unknown> = { ...current };
-    for (const [k, v] of Object.entries(payload)) {
-      if (k === "state" && v === "TOGGLE") {
-        next.state = current.state === "ON" ? "OFF" : "ON";
-      } else if (k !== "transition") {
-        next[k] = v;
+  const emitNotify = (): void => {
+    seq += 1;
+    for (const listener of Array.from(listeners)) {
+      listener();
+    }
+  };
+
+  const notify = (): void => {
+    if (notifyDepth > 0) {
+      notifyDirty = true;
+      return;
+    }
+    emitNotify();
+  };
+
+  const batchNotify = <T>(fn: () => T): T => {
+    notifyDepth += 1;
+    try {
+      return fn();
+    } finally {
+      notifyDepth -= 1;
+      if (notifyDepth === 0 && notifyDirty) {
+        notifyDirty = false;
+        emitNotify();
       }
     }
-    deviceStates.set(device, next);
+  };
+
+  const dispatchActor = (
+    actor: AnyActor,
+    event: Readonly<Record<string, unknown>> & { readonly type: string },
+  ): void => {
+    const prevEvent = activeEvent;
+    activeEvent = event;
+    try {
+      actor.send(event);
+    } finally {
+      activeEvent = prevEvent;
+    }
+  };
+
+  const dispatch = (
+    entry: ManagedMachine,
+    event: Readonly<Record<string, unknown>> & { readonly type: string },
+  ): void => {
+    dispatchActor(entry.actor, event);
+    if (entry.syncActor !== undefined && (event.type.startsWith("mqtt:") || event.type === "sync:dismiss")) {
+      dispatchActor(entry.syncActor, event);
+    }
+  };
+
+  const celEvaluator = ({ source, scope }: {
+    readonly source: string;
+    readonly scope: { readonly event?: unknown; readonly context?: unknown; readonly params?: unknown };
+  }): unknown => {
+    const world = getWorld();
+    return evaluateCel(
+      source,
+      {
+        event: scope.event,
+        context: scope.context,
+        params: scope.params,
+        world,
+        devices: Object.fromEntries(deviceStates),
+      },
+      world.minute,
+    );
+  };
+
+  const dispatchAll = (event: Readonly<Record<string, unknown>> & { readonly type: string }): void => {
+    for (const entry of managed.values()) {
+      dispatch(entry, event);
+    }
+  };
+
+  const clearOnlyWhenOnForDevice = (device: string): void => {
+    for (const k of Array.from(lastOnlyWhenOn.keys())) {
+      if (k.endsWith(`:${device}`)) {
+        lastOnlyWhenOn.delete(k);
+      }
+    }
+  };
+
+  const emitPublish = (device: string, payload: Readonly<Record<string, unknown>>): void => {
     const json = JSON.stringify(payload);
     logMqttTx.info(`-> zigbee2mqtt/${device}/set`, json);
     void tryAsync(
       () => Promise.resolve(deps.publish(device, payload)),
       (cause) => (cause instanceof Error ? cause.message : String(cause)),
     ).then((res) => {
-      if (res.ok) logMqttTx.info(`ok zigbee2mqtt/${device}/set`, json);
-      else logMqttTx.error(`FAIL zigbee2mqtt/${device}/set`, json, res.error);
+      if (res.ok) {
+        logMqttTx.info(`ok zigbee2mqtt/${device}/set`, json);
+      } else {
+        logMqttTx.error(`FAIL zigbee2mqtt/${device}/set`, json, res.error);
+        batchNotify(() => {
+          clearOnlyWhenOnForDevice(device);
+          dispatchAll({ type: "mqtt:bridge:error", device, message: `MQTT publish failed: ${res.error}` });
+          notify();
+        });
+      }
     });
   };
 
@@ -599,24 +973,47 @@ export const createRuntime = (deps: RuntimeDeps) => {
                 }
                 lastOnlyWhenOn.set(dedupeKey, sig);
               }
+              if (kind === "coupling") {
+                const currentEntry = managed.get(keyOf(kind, id));
+                if (
+                  currentEntry?.syncActor !== undefined &&
+                  currentEntry.control !== undefined &&
+                  p.device === currentEntry.control.device &&
+                  currentEntry.control.property in payload
+                ) {
+                  const prop = currentEntry.control.property;
+                  const rawVal = payload[prop];
+                  const explicitState =
+                    prop === "state" &&
+                    rawVal === "TOGGLE" &&
+                    (activeEvent?.value === "ON" || activeEvent?.value === "OFF")
+                      ? activeEvent.value
+                      : undefined;
+                  if (explicitState !== undefined) {
+                    payload = { ...payload, [prop]: explicitState };
+                  }
+                  const currentSync = currentEntry.syncActor.getSnapshot();
+                  const currentPending =
+                    currentSync.value === "pending" && isPlainObject(currentSync.context)
+                      ? currentSync.context.pending
+                      : undefined;
+                  const baseState =
+                    currentPending === "ON" || currentPending === "OFF"
+                      ? currentPending
+                      : deviceStates.get(p.device)?.state;
+                  const expected = explicitState ?? (
+                    prop === "state" && rawVal === "TOGGLE"
+                      ? (baseState === "ON" ? "OFF" : baseState === "OFF" ? "ON" : "TOGGLE")
+                      : rawVal
+                  );
+                  dispatchActor(currentEntry.syncActor, { type: "sync:publish", value: expected });
+                }
+              }
               emitPublish(p.device, payload);
             },
           },
           evaluators: {
-            cel: ({ source, scope }): unknown => {
-              const world = getWorld();
-              return evaluateCel(
-                source,
-                {
-                  event: scope.event,
-                  context: scope.context,
-                  params: scope.params,
-                  world,
-                  devices: Object.fromEntries(deviceStates),
-                },
-                world.minute,
-              );
-            },
+            cel: celEvaluator,
           },
         }),
       (cause): InvalidMachineYamlError => ({
@@ -626,55 +1023,119 @@ export const createRuntime = (deps: RuntimeDeps) => {
     );
     if (!built.ok) return built;
 
+    const compiledDef = machineToJSON(built.value);
+    const control = isPlainObject(compiledDef.meta) && isPlainObject(compiledDef.meta.control)
+      ? (compiledDef.meta.control as unknown as ControlSpec)
+      : undefined;
+
     return ok({
       id,
       kind,
       yaml: yamlText,
-      definition: machineToJSON(built.value),
+      definition: compiledDef,
+      control,
       actor: createActor(built.value),
     });
   };
 
+  const readSyncView = (entry: ManagedMachine): ControlSyncView | undefined => {
+    if (entry.syncActor === undefined || entry.control === undefined) {
+      return undefined;
+    }
+    const snap = entry.syncActor.getSnapshot();
+    const state: ControlSyncState = snap.value === "pending" || snap.value === "reverted" ? snap.value : "synced";
+    const ctx = isPlainObject(snap.context) ? snap.context : {};
+    const error = typeof ctx.error === "string"
+      ? diagnoseControlFailure({
+          property: entry.control.property,
+          attempted: ctx.attempted ?? undefined,
+          deviceState: deviceStates.get(entry.control.device),
+          rawError: ctx.error,
+        })
+      : undefined;
+    return {
+      state,
+      pending: ctx.pending ?? undefined,
+      error,
+    };
+  };
+
   const toView = (entry: ManagedMachine): MachineView => {
     const stateValue = entry.actor.getSnapshot().value;
-    const control = isPlainObject(entry.definition.meta) && isPlainObject(entry.definition.meta.control)
-      ? (entry.definition.meta.control as unknown as ControlSpec)
-      : undefined;
     return {
       id: entry.id,
       kind: entry.kind,
       description: entry.definition.description ?? "",
       stateValue,
       stateLabel: formatStateValue(stateValue),
+      sync: readSyncView(entry),
       enabled: detectEnabled(entry.definition, stateValue),
-      control,
+      control: entry.control,
       definition: entry.definition,
       yaml: entry.yaml,
     };
   };
 
-  const dispatch = (
-    entry: ManagedMachine,
-    event: Readonly<Record<string, unknown>> & { readonly type: string },
-  ): void => {
-    const before = formatStateValue(entry.actor.getSnapshot().value);
-    entry.actor.send(event);
-    const after = formatStateValue(entry.actor.getSnapshot().value);
-    if (before !== after) {
-      logState.info(`${entry.kind}/${entry.id}: ${before} -> ${after} (${event.type})`);
-    }
+  const stopEntry = (entry: ManagedMachine | undefined): void => {
+    if (entry === undefined) return;
+    entry.unsubscribe?.();
+    entry.actor.stop();
+    entry.syncUnsubscribe?.();
+    entry.syncActor?.stop();
+  };
+
+  const startObservedActor = (actor: AnyActor, label: string): (() => void) => {
+    let started = false;
+    let prevState = "";
+    let prevContext = "";
+    const sub = actor.subscribe((snapshot) => {
+      const nextState = formatStateValue(snapshot.value);
+      const nextContext = JSON.stringify(isPlainObject(snapshot.context) ? snapshot.context : {});
+      if (!started) {
+        prevState = nextState;
+        prevContext = nextContext;
+        return;
+      }
+      if (nextState !== prevState) {
+        const trigger = activeEvent?.type ?? "after";
+        logState.info(`${label}: ${prevState} -> ${nextState} (${trigger})`);
+      }
+      if (nextState !== prevState || nextContext !== prevContext) {
+        prevState = nextState;
+        prevContext = nextContext;
+        notify();
+      }
+    });
+    actor.start();
+    const initial = actor.getSnapshot();
+    prevState = formatStateValue(initial.value);
+    prevContext = JSON.stringify(isPlainObject(initial.context) ? initial.context : {});
+    started = true;
+    return (): void => sub.unsubscribe();
   };
 
   const activate = (entry: ManagedMachine): void => {
     const key = keyOf(entry.kind, entry.id);
-    managed.get(key)?.actor.stop();
+    stopEntry(managed.get(key));
     for (const k of Array.from(lastOnlyWhenOn.keys())) {
       if (k.startsWith(`${key}:`)) {
         lastOnlyWhenOn.delete(k);
       }
     }
     managed.set(key, entry);
-    entry.actor.start();
+    entry.unsubscribe = startObservedActor(entry.actor, `${entry.kind}/${entry.id}`);
+    if (entry.kind === "coupling" && entry.control !== undefined && entry.control.stateful !== false) {
+      const syncMachine = machineFromJSON(
+        createControlSyncMachine(entry.control.device, entry.control.property, {
+          confirmDelay: deps.confirmDelay,
+          revertDelay: deps.revertDelay,
+        }),
+        { evaluators: { cel: celEvaluator } },
+      );
+      entry.syncActor = createActor(syncMachine);
+      entry.syncUnsubscribe = startObservedActor(entry.syncActor, `sync/${entry.id}`);
+    }
+    notify();
   };
 
   const ensureDirs = async (): Promise<Result<void, StorageError>> =>
@@ -729,6 +1190,19 @@ export const createRuntime = (deps: RuntimeDeps) => {
         return;
       }
       discoveredDevices = res.value;
+      notify();
+    },
+
+    handleBridgeLogging: (payload: Uint8Array): void => {
+      const known = Array.from(new Set([...discoveredDevices.map((d) => d.friendlyName), ...deviceStates.keys()]));
+      const parsed = parseBridgeLogError(payload, known);
+      if (parsed === undefined) return;
+      logMqttRx.error(`<- zigbee2mqtt/bridge/logging (${parsed.device})`, parsed.message);
+      batchNotify(() => {
+        clearOnlyWhenOnForDevice(parsed.device);
+        dispatchAll({ type: "mqtt:bridge:error", device: parsed.device, message: parsed.message });
+        notify();
+      });
     },
 
     handleDeviceMessage: (device: string, payload: Uint8Array): void => {
@@ -738,30 +1212,27 @@ export const createRuntime = (deps: RuntimeDeps) => {
       );
       if (!decoded.ok || !isPlainObject(decoded.value)) return;
 
-      deviceStates.set(device, { ...(deviceStates.get(device) ?? {}), ...decoded.value });
-      logMqttRx.info(`<- zigbee2mqtt/${device}`, JSON.stringify(decoded.value));
+      const value = decoded.value;
+      batchNotify(() => {
+        deviceStates.set(device, { ...(deviceStates.get(device) ?? {}), ...value });
+        logMqttRx.info(`<- zigbee2mqtt/${device}`, JSON.stringify(value));
 
-      // Clear dedupe when device turns off so next turn-on re-applies current trajectory state.
-      if (decoded.value.state === "OFF") {
-        for (const k of Array.from(lastOnlyWhenOn.keys())) {
-          if (k.endsWith(`:${device}`)) {
-            lastOnlyWhenOn.delete(k);
-          }
+        // Clear dedupe when device turns off so next turn-on re-applies current trajectory state.
+        if (value.state === "OFF") {
+          clearOnlyWhenOnForDevice(device);
         }
-      }
 
-      const event = { ...decoded.value, type: `mqtt:${device}` };
-      for (const entry of managed.values()) {
-        dispatch(entry, event);
-      }
+        dispatchAll({ ...value, type: `mqtt:${device}` });
+        notify();
+      });
     },
 
     tick: (): void => {
       const world = getWorld();
       const event = { type: "world:tick", minute: world.minute, sunsetMinute: world.sunsetMinute, time: world.time };
-      for (const entry of managed.values()) {
-        dispatch(entry, event);
-      }
+      batchNotify(() => {
+        dispatchAll(event);
+      });
     },
 
     sendEvent: (
@@ -774,7 +1245,10 @@ export const createRuntime = (deps: RuntimeDeps) => {
         return err({ type: "MachineNotFound", kind, id });
       }
       logEvent.info(`${kind}/${id} <-`, JSON.stringify(event));
-      dispatch(entry, event);
+      batchNotify(() => {
+        dispatch(entry, event);
+        notify();
+      });
       return ok(toView(entry));
     },
 
@@ -814,8 +1288,9 @@ export const createRuntime = (deps: RuntimeDeps) => {
         return err({ type: "InvalidMachineId", value: rawId });
       }
       const key = keyOf(kind, idRes.value);
-      managed.get(key)?.actor.stop();
+      stopEntry(managed.get(key));
       managed.delete(key);
+      notify();
 
       return tryAsync(
         async () => {
@@ -832,6 +1307,18 @@ export const createRuntime = (deps: RuntimeDeps) => {
       );
     },
 
+    subscribe: (listener: () => void): (() => void) => {
+      listeners.add(listener);
+      return (): void => {
+        listeners.delete(listener);
+      };
+    },
+
+    notifyChange: (): void => {
+      notify();
+    },
+
+    getSeq: (): number => seq,
     getWorld,
     getDevices: (): ReadonlyArray<DiscoveredDevice> => discoveredDevices,
     getDeviceStates: (): Readonly<Record<string, Readonly<Record<string, unknown>>>> =>
@@ -853,14 +1340,172 @@ export const createRuntime = (deps: RuntimeDeps) => {
 
     [Symbol.dispose]: (): void => {
       for (const entry of managed.values()) {
-        entry.actor.stop();
+        stopEntry(entry);
       }
       managed.clear();
+      listeners.clear();
     },
   };
 };
 
 export type SmarthomeRuntime = ReturnType<typeof createRuntime>;
+
+export const BROKER_TOPICS: ReadonlyArray<string> = [
+  "zigbee2mqtt/bridge/devices",
+  "zigbee2mqtt/bridge/logging",
+  "zigbee2mqtt/+",
+];
+
+export interface BrokerConnection {
+  readonly subscribe: (topic: string) => Promise<void>;
+  readonly publish: (topic: string, payload: string) => Promise<void>;
+}
+
+export interface BrokerTransportHandlers {
+  readonly onConnect: () => void;
+  readonly onClose: () => void;
+  readonly onError: (message: string) => void;
+  readonly onMessage: (topic: string, message: Uint8Array) => void;
+}
+
+export interface BrokerTransport {
+  readonly connect: (handlers: BrokerTransportHandlers) => BrokerConnection;
+}
+
+export interface BrokerLifecycleDeps extends ConsoleDep {
+  readonly transport: BrokerTransport;
+  readonly onMessage: (topic: string, message: Uint8Array) => void;
+  readonly onStateChange?: (() => void) | undefined;
+}
+
+const BROKER_MACHINE_JSON: MachineJSON = {
+  id: "broker_lifecycle",
+  initial: "loading",
+  states: {
+    loading: {
+      on: {
+        "disk:loaded": { target: "connecting" },
+      },
+    },
+    connecting: {
+      entry: [{ type: "openTransport" }],
+      on: {
+        "mqtt:connect": { target: "subscribing" },
+        "mqtt:close": { target: "disconnected" },
+      },
+    },
+    subscribing: {
+      entry: [{ type: "subscribeTopics" }],
+      on: {
+        "mqtt:subscribed": { target: "connected" },
+        "mqtt:subscribe_failed": { target: "disconnected" },
+        "mqtt:close": { target: "disconnected" },
+      },
+    },
+    connected: {
+      on: {
+        "mqtt:close": { target: "disconnected" },
+        "mqtt:connect": { target: "subscribing" },
+      },
+    },
+    disconnected: {
+      on: {
+        "mqtt:connect": { target: "subscribing" },
+      },
+    },
+  },
+};
+
+export const createBrokerLifecycle = (deps: BrokerLifecycleDeps) => {
+  const logConn = deps.console.child("mqtt:conn");
+  let connection: BrokerConnection | undefined;
+  let subscribeAttempt = 0;
+
+  const actor = createActor(
+    machineFromJSON(BROKER_MACHINE_JSON, {
+      actions: {
+        openTransport: (): void => {
+          let connectedBeforeReturn = false;
+          connection = deps.transport.connect({
+            onConnect: (): void => {
+              if (connection === undefined) {
+                connectedBeforeReturn = true;
+                return;
+              }
+              actor.send({ type: "mqtt:connect" });
+            },
+            onClose: (): void => {
+              actor.send({ type: "mqtt:close" });
+            },
+            onError: (message: string): void => {
+              logConn.error("broker error:", message);
+            },
+            onMessage: deps.onMessage,
+          });
+          if (connectedBeforeReturn) {
+            actor.send({ type: "mqtt:connect" });
+          }
+        },
+        subscribeTopics: (): void => {
+          const attempt = ++subscribeAttempt;
+          const active = connection;
+          if (active === undefined) {
+            actor.send({ type: "mqtt:subscribe_failed" });
+            return;
+          }
+          void tryAsync(
+            async () => {
+              await Promise.all(BROKER_TOPICS.map((topic) => active.subscribe(topic)));
+            },
+            (cause) => (cause instanceof Error ? cause.message : String(cause)),
+          ).then((res) => {
+            if (attempt !== subscribeAttempt) return;
+            if (res.ok) {
+              actor.send({ type: "mqtt:subscribed" });
+            } else {
+              logConn.error("subscribe failed:", res.error);
+              actor.send({ type: "mqtt:subscribe_failed" });
+            }
+          });
+        },
+      },
+    }),
+  );
+
+  let prevState: BrokerState = "loading";
+  const sub = actor.subscribe((snapshot) => {
+    const next = snapshot.value as BrokerState;
+    if (next === prevState) return;
+    if (next === "disconnected") logConn.warn(`${prevState} -> ${next}`);
+    else logConn.info(`${prevState} -> ${next}`);
+    prevState = next;
+    deps.onStateChange?.();
+  });
+  actor.start();
+
+  const getState = (): BrokerState => actor.getSnapshot().value as BrokerState;
+
+  return {
+    getState,
+    isConnected: (): boolean => getState() === "connected",
+    start: async (loadDisk: () => Promise<void>): Promise<void> => {
+      await loadDisk();
+      actor.send({ type: "disk:loaded" });
+    },
+    publish: async (device: string, payload: Readonly<Record<string, unknown>>): Promise<void> => {
+      const state = getState();
+      if (state !== "connected" || connection === undefined) {
+        throw new Error(`MQTT broker is ${state}`);
+      }
+      await connection.publish(`zigbee2mqtt/${device}/set`, JSON.stringify(payload));
+    },
+    [Symbol.dispose]: (): void => {
+      subscribeAttempt += 1;
+      sub.unsubscribe();
+      actor.stop();
+    },
+  };
+};
 
 // ============================================================================
 // 6. Web UI & Agent HTTP API (Hono)
@@ -870,12 +1515,44 @@ const TW_CARD = "rounded-xl border border-neutral-300 dark:border-neutral-800 bg
 const TW_GRID = "grid grid-cols-[repeat(auto-fit,minmax(19rem,1fr))] gap-4";
 const TW_PILL = "inline-block px-2.5 py-0.5 rounded-full text-xs border border-neutral-300 dark:border-neutral-700";
 const TW_PILL_ON = "inline-block px-2.5 py-0.5 rounded-full text-xs border border-amber-600 dark:border-amber-400 bg-amber-500/20 font-semibold";
+const TW_PILL_PENDING = "inline-block px-2.5 py-0.5 rounded-full text-xs border border-amber-600 dark:border-amber-400 bg-amber-500/20 font-semibold animate-pulse";
+const TW_PILL_REVERTED = "inline-block px-2.5 py-0.5 rounded-full text-xs border border-red-600 text-red-600 dark:text-red-400 font-semibold";
 const TW_BTN = "px-2.5 py-1.5 rounded-md border border-neutral-300 dark:border-neutral-700 text-sm cursor-pointer disabled:opacity-45 disabled:cursor-wait no-underline";
 const TW_BTN_PRIMARY = "px-2.5 py-1.5 rounded-md border border-amber-600 dark:border-amber-400 bg-amber-500/15 font-semibold text-sm cursor-pointer disabled:opacity-45 disabled:cursor-wait";
 const TW_BTN_DANGER = "px-2.5 py-1.5 rounded-md border border-red-600 text-red-600 dark:text-red-400 text-sm cursor-pointer disabled:opacity-45 disabled:cursor-wait";
 const TW_INPUT = "w-full font-mono text-xs p-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-transparent";
 
 type Html = ReturnType<typeof html>;
+
+const jsStr = (value: string): string =>
+  `'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
+
+const safeJsonForScript = (value: unknown): string =>
+  JSON.stringify(value).replaceAll("<", "\\u003c");
+
+const buildLiveSnapshot = (
+  runtime: SmarthomeRuntime,
+  getBrokerState: () => BrokerState,
+): LiveStateSnapshot => {
+  const brokerState = getBrokerState();
+  const machines: Record<string, LiveMachineState> = {};
+  for (const m of runtime.listMachines()) {
+    machines[`${m.kind}:${m.id}`] = {
+      stateLabel: m.stateLabel,
+      sync: m.sync,
+      enabled: m.enabled,
+    };
+  }
+  return {
+    seq: runtime.getSeq(),
+    brokerState,
+    brokerConnected: brokerState === "connected",
+    world: runtime.getWorld(),
+    deviceStates: runtime.getDeviceStates(),
+    machines,
+    logs: runtime.getLogs().slice(0, SSE_MAX_LOGS),
+  };
+};
 
 const renderControlWidget = (
   machine: MachineView,
@@ -886,15 +1563,24 @@ const renderControlWidget = (
     return html``;
   }
   const currentVal = deviceState?.[c.property];
+  const idArg = jsStr(machine.id);
+  const devArg = jsStr(c.device);
+  const propArg = jsStr(c.property);
+  const eventArg = jsStr(c.event);
+  const eventUrl = `/api/machines/coupling/${machine.id}/event`;
 
   if (c.type === "toggle") {
     const isOn = currentVal === "ON";
+    const shownExpr = `displayVal('coupling', ${idArg}, ${devArg}, ${propArg}, 'unknown')`;
     return html`
       <div class="flex flex-wrap items-center gap-2.5">
-        <span class="${isOn ? TW_PILL_ON : TW_PILL}">${typeof currentVal === "string" ? currentVal : "unknown"}</span>
+        <span class="${isOn ? TW_PILL_ON : TW_PILL}"
+          x-bind:class="(${shownExpr} === 'ON' ? ${jsStr(TW_PILL_ON)} : ${jsStr(TW_PILL)}) + (isPending('coupling', ${idArg}) ? ' opacity-60' : '')"
+          x-text="${shownExpr} === 'TOGGLE' ? 'toggling...' : ${shownExpr}">${typeof currentVal === "string" ? currentVal : "unknown"}</span>
         <button type="button" class="${TW_BTN_PRIMARY}" x-bind:disabled="busy"
-          x-on:click="act('/api/machines/coupling/${machine.id}/event', { method: 'POST', json: { type: '${c.event}' } })">
-          ${isOn ? "Turn off" : "Turn on"}
+          x-on:click="const cur = ${shownExpr}; const next = cur === 'ON' ? 'OFF' : cur === 'OFF' ? 'ON' : undefined; act(${jsStr(eventUrl)}, { method: 'POST', json: next ? { type: ${eventArg}, value: next } : { type: ${eventArg} }, reload: false })"
+          x-text="${shownExpr} === 'ON' ? 'Turn off' : ${shownExpr} === 'OFF' ? 'Turn on' : 'Toggle'">
+          ${isOn ? "Turn off" : currentVal === "OFF" ? "Turn on" : "Toggle"}
         </button>
       </div>
     `;
@@ -905,18 +1591,26 @@ const renderControlWidget = (
     const max = c.max ?? 254;
     const initial = typeof currentVal === "number" ? currentVal : Math.round((min + max) / 2);
     const presets = c.presets ?? [];
+    const unitSuffix = c.unit ? ` ${c.unit}` : "";
     return html`
-      <div class="grid gap-2" x-data="{ val: ${initial} }">
+      <div class="grid gap-2"
+        x-data="{ phase: 'idle', draft: ${initial}, get shown() { return this.phase === 'idle' ? displayVal('coupling', ${idArg}, ${devArg}, ${propArg}, ${initial}) : this.draft; } }">
         <div class="flex flex-wrap items-center gap-2.5">
-          <input type="range" class="flex-1 min-w-32 accent-amber-600" min="${min}" max="${max}" x-model.number="val"
-            x-on:change="act('/api/machines/coupling/${machine.id}/event', { method: 'POST', json: { type: '${c.event}', value: val }, reload: false })">
-          <span class="font-mono text-sm" x-text="val + '${c.unit ? ` ${c.unit}` : ""}'">${initial}${c.unit ? ` ${c.unit}` : ""}</span>
+          <input type="range" class="flex-1 min-w-32 accent-amber-600" min="${min}" max="${max}" value="${initial}"
+            x-bind:value="shown"
+            x-on:input="phase = 'dragging'; draft = Number($event.target.value)"
+            x-on:pointercancel="if (phase === 'dragging') phase = 'idle'"
+            x-on:blur="if (phase === 'dragging') phase = 'idle'"
+            x-on:change="phase = 'submitting'; draft = Number($event.target.value); act(${jsStr(eventUrl)}, { method: 'POST', json: { type: ${eventArg}, value: draft }, reload: false }).finally(() => { if (phase === 'submitting') phase = 'idle'; })">
+          <span class="font-mono text-sm"
+            x-bind:class="isPending('coupling', ${idArg}) ? 'opacity-60' : ''"
+            x-text="shown + ${jsStr(unitSuffix)}">${initial}${unitSuffix}</span>
         </div>
         ${presets.length > 0
           ? html`<div class="flex flex-wrap gap-1.5">
             ${presets.map((p) =>
               html`<button type="button" class="${TW_BTN}"
-                x-on:click="val = ${p.value}; act('/api/machines/coupling/${machine.id}/event', { method: 'POST', json: { type: '${c.event}', value: ${p.value} }, reload: false })">${p.name}</button>`,
+                x-on:click="draft = ${p.value}; phase = 'submitting'; act(${jsStr(eventUrl)}, { method: 'POST', json: { type: ${eventArg}, value: ${p.value} }, reload: false }).finally(() => { if (phase === 'submitting') phase = 'idle'; })">${p.name}</button>`,
             )}
           </div>`
           : ""}
@@ -925,13 +1619,31 @@ const renderControlWidget = (
   }
 
   const values = c.values ?? [];
+  const initial = typeof currentVal === "string" && values.includes(currentVal) ? currentVal : (values[0] ?? "");
+  if (machine.sync === undefined) {
+    return html`
+      <div class="flex flex-wrap items-center gap-2.5" x-data="{ val: ${jsStr(initial)} }">
+        <select class="px-2 py-1.5 rounded-md border border-neutral-300 dark:border-neutral-700 bg-transparent text-sm" x-model="val">
+          ${values.map((v) => html`<option value="${v}">${v}</option>`)}
+        </select>
+        <button type="button" class="${TW_BTN}" x-bind:disabled="busy"
+          x-on:click="act(${jsStr(eventUrl)}, { method: 'POST', json: { type: ${eventArg}, value: val }, reload: false })">Apply</button>
+      </div>
+    `;
+  }
+
   return html`
-    <div class="flex flex-wrap items-center gap-2.5" x-data="{ val: '${values[0] ?? ""}' }">
-      <select class="px-2 py-1.5 rounded-md border border-neutral-300 dark:border-neutral-700 bg-transparent text-sm" x-model="val">
-        ${values.map((v) => html`<option value="${v}">${v}</option>`)}
+    <div class="flex flex-wrap items-center gap-2.5"
+      x-data="{ phase: 'idle', draft: ${jsStr(initial)}, get shown() { return this.phase === 'idle' ? displayVal('coupling', ${idArg}, ${devArg}, ${propArg}, ${jsStr(initial)}) : this.draft; } }">
+      <select class="px-2 py-1.5 rounded-md border border-neutral-300 dark:border-neutral-700 bg-transparent text-sm"
+        x-bind:value="shown"
+        x-on:change="draft = $event.target.value; phase = draft === displayVal('coupling', ${idArg}, ${devArg}, ${propArg}, ${jsStr(initial)}) ? 'idle' : 'dirty'">
+        ${values.map((v) => html`<option value="${v}"${v === initial ? raw(" selected") : ""}>${v}</option>`)}
       </select>
       <button type="button" class="${TW_BTN}" x-bind:disabled="busy"
-        x-on:click="act('/api/machines/coupling/${machine.id}/event', { method: 'POST', json: { type: '${c.event}', value: val } })">Apply</button>
+        x-on:click="const next = shown; draft = next; phase = 'submitting'; act(${jsStr(eventUrl)}, { method: 'POST', json: { type: ${eventArg}, value: next }, reload: false }).finally(() => { if (phase === 'submitting') phase = 'idle'; })">Apply</button>
+      <button type="button" class="text-xs underline opacity-70 hover:opacity-100 cursor-pointer" style="display: none"
+        x-show="phase === 'dirty'" x-on:click="phase = 'idle'">Reset</button>
     </div>
   `;
 };
@@ -1023,7 +1735,12 @@ const renderMachineInspector = (machine: MachineView, inlineBoxes: boolean): Htm
 
 const renderBody = (
   runtime: SmarthomeRuntime,
-  meta: { readonly hash: string; readonly deno: string; readonly brokerConnected: boolean },
+  meta: {
+    readonly hash: string;
+    readonly deno: string;
+    readonly brokerState: BrokerState;
+    readonly zigbeeUrl: string;
+  },
 ): Html => {
   const world = runtime.getWorld();
   const devices = runtime.getDevices();
@@ -1031,13 +1748,22 @@ const renderBody = (
   const couplings = runtime.listMachines("coupling");
   const trajectories = runtime.listMachines("trajectory");
   const suggestions = runtime.listSuggestions();
+  const initialSnapshot = buildLiveSnapshot(runtime, () => meta.brokerState);
 
   return html`
+<script type="application/json" id="initial-state">${raw(safeJsonForScript(initialSnapshot))}</script>
 <main class="max-w-5xl mx-auto p-6 grid gap-8" x-data="smarthomeApp()">
   <header class="flex flex-wrap justify-between items-baseline gap-3 pb-3 border-b border-neutral-300 dark:border-neutral-800">
     <h1 class="text-2xl font-semibold tracking-tight">smarthome</h1>
-    <div class="font-mono text-sm opacity-65">
-      ${world.timeZone} ${world.time} · sunset ${world.sunset} · broker ${meta.brokerConnected ? "connected" : "offline"}
+    <div class="flex flex-wrap items-baseline gap-3">
+      <div class="font-mono text-sm opacity-65"
+        x-bind:class="streamState === 'reconnecting' ? 'font-mono text-sm text-amber-600 dark:text-amber-400' : 'font-mono text-sm opacity-65'"
+        x-text="headerStatus()">
+        ${world.timeZone} ${world.time} · sunset ${world.sunset} · broker ${meta.brokerState}
+      </div>
+      ${meta.zigbeeUrl
+        ? html`<a class="text-sm underline opacity-75 hover:opacity-100" href="${meta.zigbeeUrl}" target="_blank" rel="noreferrer">Zigbee2MQTT</a>`
+        : ""}
     </div>
   </header>
 
@@ -1046,17 +1772,54 @@ const renderBody = (
     ${couplings.length === 0
       ? html`<p class="text-sm opacity-65">No active couplings yet. Pick a suggested device control below or create a YAML coupling.</p>`
       : html`<div class="${TW_GRID}">
-        ${couplings.map((m) => html`
+        ${couplings.map((m) => {
+          const initialBadge = m.sync?.state ?? m.stateLabel;
+          const initialPill = initialBadge === "pending"
+            ? TW_PILL_PENDING
+            : initialBadge === "reverted"
+              ? TW_PILL_REVERTED
+              : TW_PILL;
+          const initialErr = m.sync?.error;
+          const idArg = jsStr(m.id);
+          const eventUrl = `/api/machines/coupling/${m.id}/event`;
+          return html`
           <article class="${TW_CARD}">
             <div class="flex justify-between items-center gap-2">
               <span class="font-semibold">${m.control?.label ?? m.id}</span>
-              <span class="${TW_PILL}">${m.stateLabel}</span>
+              <span class="${initialPill}"
+                x-bind:class="couplingPillClass(${idArg})"
+                x-text="couplingBadge(${idArg}, ${jsStr(initialBadge)})">${initialBadge}</span>
             </div>
             ${m.description ? html`<p class="text-sm opacity-65">${m.description}</p>` : ""}
             ${renderControlWidget(m, m.control ? deviceStates[m.control.device] : undefined)}
+            <div class="rounded-lg border border-red-600/50 bg-red-500/10 p-2.5 grid gap-1.5 text-xs"
+              style="${initialErr ? "" : "display: none"}"
+              x-show="machineError('coupling', ${idArg})">
+              <div class="flex justify-between items-start gap-2">
+                <span class="font-semibold text-red-700 dark:text-red-300"
+                  x-text="machineError('coupling', ${idArg})?.summary || ''">${initialErr?.summary ?? ""}</span>
+                <button type="button" class="underline opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+                  x-on:click="act(${jsStr(eventUrl)}, { method: 'POST', json: { type: 'sync:dismiss' }, reload: false })">Dismiss</button>
+              </div>
+              <p class="font-mono text-[11px] opacity-80 m-0"
+                x-text="(machineError('coupling', ${idArg})?.facts || []).join(' · ')">${initialErr ? initialErr.facts.join(" · ") : ""}</p>
+              <p class="opacity-85 m-0"
+                x-text="machineError('coupling', ${idArg})?.hint || ''">${initialErr?.hint ?? ""}</p>
+              <div class="flex flex-wrap items-center gap-3">
+                ${meta.zigbeeUrl
+                  ? html`<a class="underline" href="${meta.zigbeeUrl}" target="_blank" rel="noreferrer">Open Zigbee2MQTT</a>`
+                  : ""}
+                <details class="flex-1 min-w-0">
+                  <summary class="cursor-pointer opacity-70">Raw error</summary>
+                  <pre class="mt-1 p-2 rounded bg-neutral-950/10 dark:bg-neutral-950/60 font-mono text-[11px] whitespace-pre-wrap break-words m-0"
+                    x-text="machineError('coupling', ${idArg})?.raw || ''">${initialErr?.raw ?? ""}</pre>
+                </details>
+              </div>
+            </div>
             ${renderMachineInspector(m, false)}
           </article>
-        `)}
+        `;
+        })}
       </div>`}
   </section>
 
@@ -1070,7 +1833,8 @@ const renderBody = (
             <div class="flex justify-between items-center gap-2">
               <span class="font-semibold">${m.id}</span>
               <div class="flex flex-wrap items-center gap-2">
-                <span class="${m.enabled === true ? TW_PILL_ON : TW_PILL}">${m.stateLabel}</span>
+                <span class="${m.enabled === true ? TW_PILL_ON : TW_PILL}"
+                  x-text="machineState('trajectory', ${jsStr(m.id)}, ${jsStr(m.stateLabel)})">${m.stateLabel}</span>
                 ${m.enabled !== undefined
                   ? html`<button type="button" class="${TW_BTN_PRIMARY}" x-bind:disabled="busy"
                       x-on:click="act('/api/machines/trajectory/${m.id}/event', { method: 'POST', json: { type: '${m.enabled ? "ui:disable" : "ui:enable"}' } })">
@@ -1120,20 +1884,36 @@ const renderBody = (
         ${devices.map((d) => {
           const live = deviceStates[d.friendlyName];
           const liveEntries = live ? Object.entries(live).filter(([, v]) => typeof v !== "object") : [];
+          const fw = extractFirmwareUpdate(live);
+          const otaLabel = fw?.state === "available"
+            ? (fw.installedVersion !== undefined && fw.latestVersion !== undefined
+              ? `OTA available (${fw.installedVersion} -> ${fw.latestVersion})`
+              : "OTA available")
+            : fw?.state === "updating"
+              ? "OTA updating"
+              : "";
+          const devArg = jsStr(d.friendlyName);
           return html`
             <article class="${TW_CARD}">
               <div class="flex justify-between items-center gap-2">
                 <span class="font-semibold">${d.friendlyName}</span>
-                ${d.vendor || d.model ? html`<span class="${TW_PILL}">${[d.vendor, d.model].filter(Boolean).join(" · ")}</span>` : ""}
+                <div class="flex flex-wrap items-center gap-1.5">
+                  ${d.vendor || d.model ? html`<span class="${TW_PILL}">${[d.vendor, d.model].filter(Boolean).join(" · ")}</span>` : ""}
+                  ${d.softwareBuildId ? html`<span class="${TW_PILL}">fw ${d.softwareBuildId}</span>` : ""}
+                </div>
               </div>
               ${d.description && d.description !== d.friendlyName ? html`<p class="text-sm opacity-65">${d.description}</p>` : ""}
               <div class="flex flex-wrap items-center gap-1.5">
                 ${d.controls.map((c) => html`<span class="${TW_PILL}">${c.property} (${c.type})</span>`)}
                 ${d.inputs.map((inp) => html`<span class="${TW_PILL}">in: ${inp}</span>`)}
+                <span class="${TW_PILL_ON}" style="${otaLabel ? "" : "display: none"}"
+                  x-show="deviceOtaText(${devArg})"
+                  x-text="deviceOtaText(${devArg})">${otaLabel}</span>
               </div>
-              ${liveEntries.length > 0
-                ? html`<p class="font-mono text-xs opacity-65">${liveEntries.map(([k, v]) => `${k}=${String(v)}`).join(" · ")}</p>`
-                : html`<p class="text-sm opacity-65">No live state reported yet.</p>`}
+              <p class="font-mono text-xs opacity-65"
+                x-text="liveDeviceText(${devArg})">${liveEntries.length > 0
+                  ? liveEntries.map(([k, v]) => `${k}=${String(v)}`).join(" · ")
+                  : "No live state reported yet."}</p>
             </article>
           `;
         })}
@@ -1177,10 +1957,100 @@ const renderBody = (
 </main>
 <script>
 function smarthomeApp() {
+  const initialEl = document.getElementById('initial-state');
+  const initial = initialEl ? JSON.parse(initialEl.textContent || '{}') : {};
   return {
-    busy: false,
+    inFlight: 0,
+    get busy() {
+      return this.inFlight > 0;
+    },
+    streamState: 'connecting',
+    liveSeq: typeof initial.seq === 'number' ? initial.seq : 0,
+    live: initial,
+    applySnapshot(next) {
+      if (!next || typeof next.seq !== 'number' || next.seq <= this.liveSeq) return;
+      this.liveSeq = next.seq;
+      this.live = next;
+      if (this.$refs.logs && Array.isArray(next.logs)) {
+        this.$refs.logs.textContent = next.logs.map((l) => l.ts + ' [' + l.tag + '] ' + l.msg).join('\\n') || 'No events logged yet.';
+      }
+    },
+    init() {
+      const es = new EventSource('/api/events');
+      es.onopen = () => { this.streamState = 'live'; };
+      es.onerror = () => { this.streamState = 'reconnecting'; };
+      es.addEventListener('state', (ev) => {
+        try {
+          this.streamState = 'live';
+          this.applySnapshot(JSON.parse(ev.data));
+        } catch {}
+      });
+      window.addEventListener('beforeunload', () => es.close());
+    },
+    headerStatus() {
+      const base = (this.live.world?.timeZone || '') + ' ' + (this.live.world?.time || '')
+        + ' · sunset ' + (this.live.world?.sunset || '')
+        + ' · broker ' + (this.live.brokerState || 'disconnected');
+      return this.streamState === 'live' ? base : base + ' · stream ' + this.streamState;
+    },
+    machineState(kind, id, fallback = '') {
+      return this.live.machines?.[kind + ':' + id]?.stateLabel ?? fallback;
+    },
+    machineSync(kind, id) {
+      return this.live.machines?.[kind + ':' + id]?.sync;
+    },
+    couplingBadge(id, fallback = '') {
+      const sync = this.machineSync('coupling', id);
+      const state = this.machineState('coupling', id, fallback);
+      if (!sync) return state;
+      return state && state !== 'ready' ? state + ' · ' + sync.state : sync.state;
+    },
+    machineError(kind, id) {
+      const err = this.machineSync(kind, id)?.error;
+      return err && typeof err === 'object' ? err : null;
+    },
+    deviceOtaText(device) {
+      const update = this.live.deviceStates?.[device]?.update;
+      if (!update || typeof update !== 'object') return '';
+      if (update.state === 'available') {
+        if (typeof update.installed_version === 'number' && typeof update.latest_version === 'number') {
+          return 'OTA available (' + update.installed_version + ' -> ' + update.latest_version + ')';
+        }
+        return 'OTA available';
+      }
+      if (update.state === 'updating') return 'OTA updating';
+      return '';
+    },
+    isPending(kind, id) {
+      return this.machineSync(kind, id)?.state === 'pending';
+    },
+    couplingPillClass(id) {
+      const st = this.machineSync('coupling', id)?.state;
+      if (st === 'pending') return ${raw(JSON.stringify(TW_PILL_PENDING))};
+      if (st === 'reverted') return ${raw(JSON.stringify(TW_PILL_REVERTED))};
+      return ${raw(JSON.stringify(TW_PILL))};
+    },
+    confirmedVal(device, prop) {
+      return this.live.deviceStates?.[device]?.[prop];
+    },
+    displayVal(kind, id, device, prop, fallback) {
+      const sync = this.machineSync(kind, id);
+      if (sync?.state === 'pending' && sync.pending !== null && sync.pending !== undefined) {
+        return sync.pending;
+      }
+      const confirmed = this.confirmedVal(device, prop);
+      return confirmed !== undefined ? confirmed : fallback;
+    },
+    liveDeviceText(device) {
+      const state = this.live.deviceStates?.[device];
+      if (!state) return 'No live state reported yet.';
+      const entries = Object.entries(state).filter(([, v]) => typeof v !== 'object');
+      return entries.length > 0
+        ? entries.map(([k, v]) => k + '=' + String(v)).join(' · ')
+        : 'No live state reported yet.';
+    },
     async act(url, { method = 'POST', json, text, reload = true, onError } = {}) {
-      this.busy = true;
+      this.inFlight += 1;
       if (onError) onError('');
       try {
         const headers = json !== undefined
@@ -1193,10 +2063,18 @@ function smarthomeApp() {
           if (onError) onError(data.error || 'Request failed');
           return;
         }
-        if (reload) window.location.reload();
-        else await this.refreshLogs();
+        if (reload) {
+          window.location.reload();
+          return;
+        }
+        const data = await res.json().catch(() => undefined);
+        if (data?.snapshot) {
+          this.applySnapshot(data.snapshot);
+        } else {
+          await this.refreshLogs();
+        }
       } finally {
-        this.busy = false;
+        this.inFlight = Math.max(0, this.inFlight - 1);
       }
     },
     async refreshLogs() {
@@ -1253,20 +2131,59 @@ const sourceHash = async (): Promise<string> => {
   return cachedHash;
 };
 
-const createApi = (runtime: SmarthomeRuntime, isBrokerConnected: () => boolean) =>
+const createApi = (runtime: SmarthomeRuntime, getBrokerState: () => BrokerState) =>
   new Hono()
+    .get("/events", (c) => {
+      c.header("x-accel-buffering", "no");
+      return streamSSE(c, async (stream) => {
+        let closed = false;
+        let chain = Promise.resolve();
+        let resolveDone: (() => void) | undefined;
+        const done = new Promise<void>((resolve) => {
+          resolveDone = resolve;
+        });
+        let keepalive: ReturnType<typeof setInterval> | undefined;
+        let unsubscribe: (() => void) | undefined;
+        const close = (): void => {
+          if (closed) return;
+          closed = true;
+          if (keepalive !== undefined) clearInterval(keepalive);
+          unsubscribe?.();
+          resolveDone?.();
+        };
+        const enqueueState = (): void => {
+          if (closed) return;
+          const data = JSON.stringify(buildLiveSnapshot(runtime, getBrokerState));
+          chain = chain
+            .then(() => (closed ? undefined : stream.writeSSE({ event: "state", data })))
+            .catch(close);
+        };
+        unsubscribe = runtime.subscribe(enqueueState);
+        keepalive = setInterval(() => {
+          if (closed) return;
+          chain = chain
+            .then(() => (closed ? undefined : stream.writeSSE({ event: "ping", data: "" })))
+            .catch(close);
+        }, SSE_KEEPALIVE_MS);
+        stream.onAbort(close);
+        enqueueState();
+        await done;
+      });
+    })
     .get("/logs", (c) => c.json(runtime.getLogs()))
-    .get("/machines", (c) =>
-      c.json({
+    .get("/machines", (c) => {
+      const brokerState = getBrokerState();
+      return c.json({
         world: runtime.getWorld(),
-        brokerConnected: isBrokerConnected(),
+        brokerState,
+        brokerConnected: brokerState === "connected",
         devices: runtime.getDevices(),
         deviceStates: runtime.getDeviceStates(),
         couplings: runtime.listMachines("coupling"),
         trajectories: runtime.listMachines("trajectory"),
         suggestions: runtime.listSuggestions(),
-      }),
-    )
+      });
+    })
     .get("/machines/:kind/:file", (c) => {
       const kind = MachineKind.fromUnknown(c.req.param("kind"));
       if (!kind.ok) return c.json({ error: "Invalid kind" }, 400);
@@ -1294,7 +2211,9 @@ const createApi = (runtime: SmarthomeRuntime, isBrokerConnected: () => boolean) 
         c.req.param("id"),
         parsed.value as Record<string, unknown> & { readonly type: string },
       );
-      return res.ok ? c.json(res.value) : c.json({ error: formatMachineError(res.error) }, 404);
+      return res.ok
+        ? c.json({ ...res.value, snapshot: buildLiveSnapshot(runtime, getBrokerState) })
+        : c.json({ error: formatMachineError(res.error) }, 404);
     })
     .put("/machines/:kind/:id", async (c) => {
       const kind = MachineKind.fromUnknown(c.req.param("kind"));
@@ -1313,9 +2232,13 @@ export type ApiType = ReturnType<typeof createApi>;
 
 export const createApp = (
   runtime: SmarthomeRuntime,
-  opts: { readonly isBrokerConnected: () => boolean },
+  opts: {
+    readonly getBrokerState: () => BrokerState;
+    readonly zigbeeUrl?: string | undefined;
+  },
 ): Hono => {
   const app = new Hono();
+  const zigbeeUrl = opts.zigbeeUrl ?? ZIGBEE_URL;
 
   app.use("/", pageLayout);
 
@@ -1324,12 +2247,13 @@ export const createApp = (
       await renderBody(runtime, {
         hash: await sourceHash(),
         deno: Deno.version.deno,
-        brokerConnected: opts.isBrokerConnected(),
+        brokerState: opts.getBrokerState(),
+        zigbeeUrl,
       }),
     ),
   );
 
-  app.route("/api", createApi(runtime, opts.isBrokerConnected));
+  app.route("/api", createApi(runtime, opts.getBrokerState));
 
   for (const [path, body] of Object.entries(VENDOR_SCRIPTS)) {
     app.get(path, (c) =>
@@ -1354,12 +2278,50 @@ export const createApp = (
 if (import.meta.main) {
   const time = Evolu.createTime();
   const { console: rootConsole, getLogs } = createBufferedConsole({ time });
-  const logConn = rootConsole.child("mqtt:conn");
-  let brokerConnected = false;
 
-  const client: MqttClient = connect(BROKER_URL, {
-    connectTimeout: TIMEOUT_MS,
-    reconnectPeriod: TIMEOUT_MS,
+  let runtimeRef: SmarthomeRuntime | undefined;
+  const broker = createBrokerLifecycle({
+    console: rootConsole,
+    transport: {
+      connect: (handlers): BrokerConnection => {
+        const mqttClient: MqttClient = connect(BROKER_URL, {
+          connectTimeout: TIMEOUT_MS,
+          reconnectPeriod: TIMEOUT_MS,
+        });
+        mqttClient.on("error", (cause) => handlers.onError(cause.message));
+        mqttClient.on("close", handlers.onClose);
+        mqttClient.on("connect", handlers.onConnect);
+        mqttClient.on("message", handlers.onMessage);
+        return {
+          subscribe: async (topic: string): Promise<void> => {
+            await mqttClient.subscribeAsync(topic);
+          },
+          publish: async (topic: string, payload: string): Promise<void> => {
+            await mqttClient.publishAsync(topic, payload);
+          },
+        };
+      },
+    },
+    onMessage: (topic: string, message: Uint8Array): void => {
+      if (runtimeRef === undefined) return;
+      if (topic === "zigbee2mqtt/bridge/devices") {
+        runtimeRef.handleBridgeDevices(message);
+        return;
+      }
+      if (topic === "zigbee2mqtt/bridge/logging") {
+        runtimeRef.handleBridgeLogging(message);
+        return;
+      }
+      if (topic.startsWith("zigbee2mqtt/")) {
+        const device = topic.slice("zigbee2mqtt/".length);
+        if (device !== "bridge" && !device.includes("/")) {
+          runtimeRef.handleDeviceMessage(device, message);
+        }
+      }
+    },
+    onStateChange: (): void => {
+      runtimeRef?.notifyChange();
+    },
   });
 
   const runtime = createRuntime({
@@ -1370,48 +2332,19 @@ if (import.meta.main) {
     timeZone: TIME_ZONE,
     latitude: LATITUDE,
     longitude: LONGITUDE,
-    publish: async (device, payload): Promise<void> => {
-      await client.publishAsync(`zigbee2mqtt/${device}/set`, JSON.stringify(payload));
-    },
+    publish: broker.publish,
   });
+  runtimeRef = runtime;
 
-  const loaded = await runtime.loadFromDisk();
-  if (!loaded.ok) {
-    rootConsole.error("Failed loading machines from disk:", loaded.error.message);
-  }
-
-  client.on("error", (cause) => {
-    logConn.error("broker error:", cause.message);
-  });
-  client.on("close", () => {
-    brokerConnected = false;
-    logConn.warn("disconnected");
-  });
-  client.on("connect", () => {
-    brokerConnected = true;
-    logConn.info(`connected to ${BROKER_URL}`);
-    const onSub = (topic: string) => (cause: Error | null): void => {
-      if (cause) logConn.error(`subscribe ${topic} failed:`, cause.message);
-    };
-    client.subscribe("zigbee2mqtt/bridge/devices", onSub("zigbee2mqtt/bridge/devices"));
-    client.subscribe("zigbee2mqtt/+", onSub("zigbee2mqtt/+"));
-  });
-
-  client.on("message", (topic: string, message: Uint8Array) => {
-    if (topic === "zigbee2mqtt/bridge/devices") {
-      runtime.handleBridgeDevices(message);
-      return;
-    }
-    if (topic.startsWith("zigbee2mqtt/")) {
-      const device = topic.slice("zigbee2mqtt/".length);
-      if (device !== "bridge" && !device.includes("/")) {
-        runtime.handleDeviceMessage(device, message);
-      }
+  await broker.start(async () => {
+    const loaded = await runtime.loadFromDisk();
+    if (!loaded.ok) {
+      rootConsole.error("Failed loading machines from disk:", loaded.error.message);
     }
   });
 
   setInterval(() => runtime.tick(), TICK_INTERVAL_MS);
 
-  const app = createApp(runtime, { isBrokerConnected: () => brokerConnected });
+  const app = createApp(runtime, { getBrokerState: broker.getState, zigbeeUrl: ZIGBEE_URL });
   Deno.serve({ hostname: "127.0.0.1", port: PORT }, app.fetch);
 }
