@@ -1682,7 +1682,7 @@ let cachedClientBundle: Promise<Result<string, string>> | undefined;
 
 const bundleClientJs = (): Promise<Result<string, string>> => {
   if (cachedClientBundle !== undefined) return cachedClientBundle;
-  cachedClientBundle = tryAsync(
+  const pending = tryAsync(
     async () => {
       const result = await Deno.bundle({
         entrypoints: [CLIENT_ENTRY],
@@ -1700,8 +1700,12 @@ const bundleClientJs = (): Promise<Result<string, string>> => {
       return output.text();
     },
     (cause) => (cause instanceof Error ? cause.message : String(cause)),
-  );
-  return cachedClientBundle;
+  ).then((res) => {
+    if (!res.ok) cachedClientBundle = undefined;
+    return res;
+  });
+  cachedClientBundle = pending;
+  return pending;
 };
 
 let cachedHash: string | undefined;

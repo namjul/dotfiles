@@ -8,13 +8,15 @@ Type=simple
 WorkingDirectory=/root/.config/smarthome/web
 Environment=HOME=/root
 Environment=MQTT_URL=mqtt://127.0.0.1:1883
-Environment=DATA_DIR=/root/.local/share/smarthome
+Environment=DATA_DIR={{ vars.XDG_DATA_HOME }}/smarthome
 Environment=SMARTHOME_TZ={{ vars.SMARTHOME_TZ }}
 Environment=SMARTHOME_LAT={{ vars.SMARTHOME_LAT }}
 Environment=SMARTHOME_LON={{ vars.SMARTHOME_LON }}
 Environment=ZIGBEE_URL=https://zigbee.{{ vars.DNS_DOMAIN }}
 Environment=PORT=8093
-ExecStart=/root/.local/bin/mise exec deno -- deno run --allow-net --allow-env --allow-read --allow-write=/root/.local/share/smarthome server.ts
+EnvironmentFile=-/etc/environment
+ExecStartPre=/root/.local/bin/mise exec deno -- deno cache --config=/root/.config/smarthome/web/deno.json /root/.config/smarthome/web/server.ts /root/.config/smarthome/web/client.tsx
+ExecStart=/root/.local/bin/mise exec deno -- deno run --config=/root/.config/smarthome/web/deno.json --allow-net=127.0.0.1:8093,127.0.0.1:1883 --allow-env --allow-read=/root/.config/smarthome/web,{{ vars.XDG_CACHE_HOME }}/deno,{{ vars.XDG_DATA_HOME }}/smarthome --allow-write={{ vars.XDG_DATA_HOME }}/smarthome /root/.config/smarthome/web/server.ts
 NoNewPrivileges=yes
 Restart=always
 RestartSec=2

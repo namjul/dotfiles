@@ -1,11 +1,13 @@
 import * as Evolu from "@evolu/common";
-import { machineFromJSON } from "xstate";
+import { createActor, machineFromJSON } from "xstate";
 import {
   applySnapshot,
+  buildStarterTemplates,
   buildZigbeeDeviceUrl,
   collectNewNotices,
   computeControlDisplay,
   computeToggleNext,
+  createDialogMachine,
   dedupePresets,
   formatControlShortLabel,
   formatCouplingBadge,
@@ -13,11 +15,13 @@ import {
   formatSliderValue,
   groupCouplingsByDevice,
   type InitialPayload,
+  inspectorDialogMachine,
   isBoilerplateDescription,
   selectEnumControlKind,
   shouldShowSyncBadge,
+  sliderMachine,
+  streamMachine,
   summarizeTransitions,
-  transitionSlider,
 } from "./client.tsx";
 import {
   type BrokerTransport,
@@ -507,6 +511,14 @@ Deno.test("Engine codecs, Z2M discovery, coupling suggestions, 24h trajectory, r
       restarted.listSuggestions().some((s) => s.id === "studio_light_floalt_state"),
       "deleted coupling returns to suggestions",
     );
+
+    // Every built-in starter template compiles and activates cleanly through the real engine
+    const starters = buildStarterTemplates("studio_light_floalt");
+    assert(starters.length >= 4, "provides ready-to-use trajectory and coupling starters");
+    for (const starter of starters) {
+      const saved = await restarted.saveMachineYaml(starter.kind, starter.id, starter.yaml);
+      assert(saved.ok, `starter ${starter.key} compiles and saves cleanly`);
+    }
   } finally {
     await Deno.remove(dataDir, { recursive: true });
   }
@@ -831,20 +843,71 @@ Deno.test("Client controller enforces monotonic snapshots, control display, slid
   assertEquals(computeToggleNext("OFF"), "ON", "toggle next from OFF is ON");
   assertEquals(computeToggleNext("TOGGLE"), undefined, "toggle next from unknown/TOGGLE is undefined");
 
-  // Slider FSM: idle -> dragging -> submitting -> idle, cancel only from dragging
-  let slider = transitionSlider({ phase: "idle" }, { type: "input", value: 300 });
-  assertEquals(slider, { phase: "dragging", draft: 300 }, "slider enters dragging on input");
-  slider = transitionSlider(slider, { type: "commit", value: 320 });
-  assertEquals(slider, { phase: "submitting", draft: 320 }, "slider enters submitting on commit");
-  slider = transitionSlider(slider, { type: "cancel" });
-  assertEquals(slider, { phase: "submitting", draft: 320 }, "cancel does not abort submitting");
-  slider = transitionSlider(slider, { type: "settled" });
-  assertEquals(slider, { phase: "idle" }, "slider returns to idle when settled");
-  assertEquals(
-    transitionSlider(transitionSlider({ phase: "idle" }, { type: "input", value: 280 }), { type: "cancel" }),
-    { phase: "idle" },
-    "cancel from dragging returns to idle",
-  );
+  // XState client sliderMachine: idle -> dragging -> submitting -> idle, cancel only from dragging
+  const sliderActor = createActor(sliderMachine).start();
+  assertEquals(sliderActor.getSnapshot().value, "idle", "slider starts idle");
+  sliderActor.send({ type: "input", value: 300 });
+  assertEquals(sliderActor.getSnapshot().value, "dragging", "slider enters dragging on input");
+  assertEquals(sliderActor.getSnapshot().context.draft, 300, "slider stores drag draft");
+  sliderActor.send({ type: "commit", value: 320 });
+  assertEquals(sliderActor.getSnapshot().value, "submitting", "slider enters submitting on commit");
+  assertEquals(sliderActor.getSnapshot().context.draft, 320, "slider stores commit draft");
+  sliderActor.send({ type: "cancel" });
+  assertEquals(sliderActor.getSnapshot().value, "submitting", "cancel does not abort submitting");
+  sliderActor.send({ type: "settled" });
+  assertEquals(sliderActor.getSnapshot().value, "idle", "slider returns to idle when settled");
+  sliderActor.send({ type: "input", value: 280 });
+  sliderActor.send({ type: "cancel" });
+  assertEquals(sliderActor.getSnapshot().value, "idle", "cancel from dragging returns to idle");
+  sliderActor.stop();
+
+  // XState client streamMachine: connecting -> live <-> reconnecting
+  const streamActor = createActor(streamMachine).start();
+  assertEquals(streamActor.getSnapshot().value, "connecting", "stream starts connecting");
+  streamActor.send({ type: "stream:open" });
+  assertEquals(streamActor.getSnapshot().value, "live", "stream enters live on open");
+  streamActor.send({ type: "stream:error" });
+  assertEquals(streamActor.getSnapshot().value, "reconnecting", "stream enters reconnecting on error");
+  streamActor.send({ type: "stream:message" });
+  assertEquals(streamActor.getSnapshot().value, "live", "stream recovers to live on message");
+  streamActor.stop();
+
+  // XState client inspectorDialogMachine: closed -> viewing -> confirmingRemove -> removing -> closed
+  const inspActor = createActor(inspectorDialogMachine).start();
+  assertEquals(inspActor.getSnapshot().value, "closed", "inspector starts closed");
+  inspActor.send({ type: "open" });
+  assertEquals(inspActor.getSnapshot().value, "viewing", "inspector enters viewing");
+  inspActor.send({ type: "remove:request" });
+  assertEquals(inspActor.getSnapshot().value, "confirmingRemove", "enters inline remove confirmation");
+  inspActor.send({ type: "remove:confirm" });
+  assertEquals(inspActor.getSnapshot().value, "removing", "enters removing");
+  inspActor.send({ type: "remove:fail", message: "disk busy" });
+  assertEquals(inspActor.getSnapshot().value, "confirmingRemove", "returns to confirmingRemove on failure");
+  assertEquals(inspActor.getSnapshot().context.removeError, "disk busy", "records remove error");
+  inspActor.send({ type: "close" });
+  assertEquals(inspActor.getSnapshot().value, "closed", "close resets dialog state");
+  assertEquals(inspActor.getSnapshot().context.removeError, "", "close clears stale remove error");
+  inspActor.stop();
+
+  // XState client createDialogMachine + delightful default starter fallback
+  const fallbackStarters = buildStarterTemplates(undefined);
+  assert(fallbackStarters[0]!.id.startsWith("cozy_lamp_"), "falls back to playful cozy_lamp default when no devices exist");
+  const createActorInst = createActor(createDialogMachine).start();
+  assertEquals(createActorInst.getSnapshot().value, "closed", "create dialog starts closed");
+  createActorInst.send({ type: "open", starter: fallbackStarters[0]! });
+  assertEquals(createActorInst.getSnapshot().value, "editing", "opens into editing with starter prefilled");
+  assertEquals(createActorInst.getSnapshot().context.id, fallbackStarters[0]!.id, "prefills starter id");
+  createActorInst.send({ type: "pickStarter", starter: fallbackStarters[2]! });
+  assertEquals(createActorInst.getSnapshot().context.kind, "coupling", "switches kind when picking coupling starter");
+  createActorInst.send({ type: "submit" });
+  assertEquals(createActorInst.getSnapshot().value, "submitting", "enters submitting");
+  createActorInst.send({ type: "submit:fail", message: "bad yaml" });
+  assertEquals(createActorInst.getSnapshot().value, "editing", "returns to editing on validation error");
+  assertEquals(createActorInst.getSnapshot().context.error, "bad yaml", "surfaces validation error");
+  createActorInst.send({ type: "submit" });
+  createActorInst.send({ type: "submit:ok" });
+  assertEquals(createActorInst.getSnapshot().value, "closed", "closes cleanly on submit:ok");
+  createActorInst.stop();
 
   // Enum control kind: <= 5 options use SegmentGroup, > 5 use Select
   assertEquals(selectEnumControlKind(["blink", "breathe", "okay"]), "segment", "short enum uses SegmentGroup");
