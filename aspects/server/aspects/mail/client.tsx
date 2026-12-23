@@ -53,6 +53,8 @@ export interface ParsedClassification {
 export type VimCommand =
   | { readonly type: "next" }
   | { readonly type: "prev" }
+  | { readonly type: "half_page_down" }
+  | { readonly type: "half_page_up" }
   | { readonly type: "first" }
   | { readonly type: "last" }
   | { readonly type: "next_page" }
@@ -71,6 +73,7 @@ export interface VimKeyInput {
   readonly ctrlKey: boolean;
   readonly metaKey: boolean;
   readonly altKey: boolean;
+  readonly altGraph?: boolean | undefined;
   readonly isEditable: boolean;
   readonly hasOpenDialog: boolean;
   readonly pendingG: boolean;
@@ -208,7 +211,24 @@ export const resolveVimKey = (input: VimKeyInput): VimKeyResolution => {
     };
   }
 
-  if (input.ctrlKey || input.metaKey || input.altKey) {
+  if (input.metaKey) {
+    return { nextPendingG: false, command: undefined };
+  }
+
+  // Standard Vim Ctrl-d / Ctrl-u half-page jumps.
+  if (input.ctrlKey && !input.altKey) {
+    if (input.key === "d" || input.key === "D") {
+      return { nextPendingG: false, command: { type: "half_page_down" } };
+    }
+    if (input.key === "u" || input.key === "U") {
+      return { nextPendingG: false, command: { type: "half_page_up" } };
+    }
+    return { nextPendingG: false, command: undefined };
+  }
+
+  // Allow AltGr-produced punctuation (e.g. [ and ] on German/EU keyboards) while ignoring plain Alt shortcuts.
+  const isAltGr = input.altGraph === true || (input.ctrlKey && input.altKey);
+  if (input.altKey && !isAltGr) {
     return { nextPendingG: false, command: undefined };
   }
 
@@ -243,8 +263,12 @@ export const resolveVimKey = (input: VimKeyInput): VimKeyResolution => {
     case "ArrowUp":
       return { nextPendingG: false, command: { type: "prev" } };
     case "]":
+    case "L":
+    case "PageDown":
       return { nextPendingG: false, command: { type: "next_page" } };
     case "[":
+    case "H":
+    case "PageUp":
       return { nextPendingG: false, command: { type: "prev_page" } };
     case "e":
       return { nextPendingG: false, command: { type: "toggle_done" } };
@@ -326,10 +350,13 @@ const WINDOW_OPTIONS: ReadonlyArray<{ readonly value: RecencyWindow; readonly la
   { value: "all", label: "All" },
 ];
 
+const HALF_PAGE_STEP = 10;
+
 const SHORTCUT_ITEMS: ReadonlyArray<readonly [string, string]> = [
   ["j / k or ↓ / ↑", "Next / previous message"],
+  ["Ctrl-d / Ctrl-u", "Jump half-page down / up (10 messages)"],
   ["gg / G", "First / last message on page"],
-  ["] / [", "Next / previous page"],
+  ["L / H or ] / [", "Next / previous page (also PageDown / PageUp)"],
   ["e", "Mark selected message Done / Undo"],
   ["u", "Undo last Done action"],
   ["t", "Toggle HTML / Plain text in reader"],
@@ -875,6 +902,7 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
         ctrlKey: e.ctrlKey,
         metaKey: e.metaKey,
         altKey: e.altKey,
+        altGraph: typeof e.getModifierState === "function" && e.getModifierState("AltGraph"),
         isEditable: isEditableElement(e.target),
         hasOpenDialog: helpOpen,
         pendingG,
@@ -892,6 +920,7 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
       const cmd = res.command;
       if (cmd === undefined) return;
       e.preventDefault();
+      e.stopPropagation();
 
       const items = list.items;
       const curIdx = selectedId !== undefined ? items.findIndex((m) => m.id === selectedId) : -1;
@@ -907,6 +936,22 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
         case "prev": {
           if (items.length === 0) break;
           const prevIdx = curIdx <= 0 ? 0 : curIdx - 1;
+          const prevItem = items[prevIdx];
+          if (prevItem) selectMessage(prevItem.id);
+          break;
+        }
+        case "half_page_down": {
+          if (items.length === 0) break;
+          const nextIdx = curIdx === -1
+            ? Math.min(items.length - 1, HALF_PAGE_STEP)
+            : Math.min(items.length - 1, curIdx + HALF_PAGE_STEP);
+          const nextItem = items[nextIdx];
+          if (nextItem) selectMessage(nextItem.id);
+          break;
+        }
+        case "half_page_up": {
+          if (items.length === 0) break;
+          const prevIdx = curIdx <= 0 ? 0 : Math.max(0, curIdx - HALF_PAGE_STEP);
           const prevItem = items[prevIdx];
           if (prevItem) selectMessage(prevItem.id);
           break;
@@ -984,9 +1029,9 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
       }
     };
 
-    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
       if (pendingGTimerRef.current !== undefined) {
         window.clearTimeout(pendingGTimerRef.current);
       }

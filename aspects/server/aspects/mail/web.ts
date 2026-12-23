@@ -494,6 +494,10 @@ if (import.meta.main) {
   const maildirPath = Deno.env.get("MAIL_DIR") ?? "/root/.local/share/mail/maildir";
   const dbPath = Deno.env.get("MAIL_INDEX_DB") ?? "/root/.local/share/mail/index/index.sqlite";
   const store = createMailStore({ maildirPath, dbPath });
+  const migrateRes = store.ensureIndexes();
+  if (!migrateRes.ok) {
+    console.error(`mail-web: index migration warning: ${formatStoreError(migrateRes.error)}`);
+  }
   const oidc = loadOidcConfigFromEnv();
 
   const app = createMailApp({ store, oidc });

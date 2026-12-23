@@ -178,6 +178,7 @@ export interface MailReader {
 }
 
 export interface MailWebStore extends MailReader {
+  readonly ensureIndexes: () => Evolu.Result<boolean, StoreError>;
   readonly setDismissed: (
     id: number,
     dismissed: boolean,
@@ -394,11 +395,27 @@ const ensureMigrations = (db: DatabaseSync): void => {
       db.exec(`ALTER TABLE messages ADD COLUMN ${col} ${def};`);
     }
   }
+  // Drop broad non-partial indexes that trick SQLite into scanning all dismissed_at IS NULL rows.
+  db.exec("DROP INDEX IF EXISTS idx_messages_triage;");
+  db.exec("DROP INDEX IF EXISTS idx_messages_dismissed;");
+  // Covering partial indexes so triage/category counts and tab switches never scan body_text table pages.
   db.exec(
-    "CREATE INDEX IF NOT EXISTS idx_messages_triage ON messages(urgency, needs_action, needs_review, date_ms DESC, id DESC);",
+    "CREATE INDEX IF NOT EXISTS idx_messages_urgent_active ON messages(urgency, date_ms DESC, id DESC) WHERE urgency IN ('high', 'low') AND dismissed_at IS NULL;",
   );
   db.exec(
-    "CREATE INDEX IF NOT EXISTS idx_messages_dismissed ON messages(dismissed_at DESC, id DESC);",
+    "CREATE INDEX IF NOT EXISTS idx_messages_action_active ON messages(date_ms DESC, id DESC) WHERE needs_action = 1 AND dismissed_at IS NULL;",
+  );
+  db.exec(
+    "CREATE INDEX IF NOT EXISTS idx_messages_review_active ON messages(date_ms DESC, id DESC) WHERE needs_review = 1 AND dismissed_at IS NULL;",
+  );
+  db.exec(
+    "CREATE INDEX IF NOT EXISTS idx_messages_done_active ON messages(dismissed_at DESC, id DESC, date_ms) WHERE dismissed_at IS NOT NULL;",
+  );
+  db.exec(
+    "CREATE INDEX IF NOT EXISTS idx_messages_classified_date ON messages(date_ms DESC, id DESC) WHERE classified_at IS NOT NULL;",
+  );
+  db.exec(
+    "CREATE INDEX IF NOT EXISTS idx_messages_unclassified_date ON messages(date_ms DESC, id DESC) WHERE classified_at IS NULL;",
   );
 };
 
@@ -1166,10 +1183,13 @@ export const createMailReader = (location: MailStoreLocation): MailReader => {
           categories.push({ name: row.name, count: row.n });
         }
 
-        const unclassifiedRow = db
-          .prepare(`SELECT COUNT(*) AS n FROM messages WHERE classified_at IS NULL${andDate}`)
+        const classifiedRow = db
+          .prepare(`SELECT COUNT(*) AS n FROM messages WHERE classified_at IS NOT NULL${andDate}`)
           .get(...dateParams) as { readonly n: number };
-        categories.push({ name: "unclassified", count: unclassifiedRow.n });
+        categories.push({
+          name: "unclassified",
+          count: Math.max(0, totalRow.n - classifiedRow.n),
+        });
         return categories;
       }),
 
@@ -1234,10 +1254,29 @@ export const createMailReader = (location: MailStoreLocation): MailReader => {
 
         const whereSql = whereParts.length > 0 ? `WHERE ${whereParts.join(" AND ")}` : "";
 
-        const countRow = db
-          .prepare(`SELECT COUNT(*) AS n ${fromClause} ${whereSql}`)
-          .get(...params) as { readonly n: number };
-        const total = countRow.n;
+        let total: number;
+        if (ftsQuery === undefined && category === "unclassified") {
+          const totalAll = db
+            .prepare(
+              cutoffMs !== undefined
+                ? "SELECT COUNT(*) AS n FROM messages WHERE date_ms >= ?"
+                : "SELECT COUNT(*) AS n FROM messages",
+            )
+            .get(...(cutoffMs !== undefined ? [cutoffMs] : [])) as { readonly n: number };
+          const totalClassified = db
+            .prepare(
+              cutoffMs !== undefined
+                ? "SELECT COUNT(*) AS n FROM messages WHERE classified_at IS NOT NULL AND date_ms >= ?"
+                : "SELECT COUNT(*) AS n FROM messages WHERE classified_at IS NOT NULL",
+            )
+            .get(...(cutoffMs !== undefined ? [cutoffMs] : [])) as { readonly n: number };
+          total = Math.max(0, totalAll.n - totalClassified.n);
+        } else {
+          const countRow = db
+            .prepare(`SELECT COUNT(*) AS n ${fromClause} ${whereSql}`)
+            .get(...params) as { readonly n: number };
+          total = countRow.n;
+        }
         const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
         const extraCols = [
@@ -1308,6 +1347,19 @@ export const createMailStore = (location: MailStoreLocation): MailStore => {
 
   return {
     ...reader,
+
+    ensureIndexes: (): Evolu.Result<boolean, StoreError> => {
+      try {
+        Deno.statSync(location.dbPath);
+      } catch (err) {
+        if (err instanceof Deno.errors.NotFound) return Evolu.ok(false);
+        return Evolu.err(fsError("stat_db", err));
+      }
+      const dbRes = openWriteDb(location.dbPath);
+      if (!dbRes.ok) return dbRes;
+      using _db = dbRes.value;
+      return Evolu.ok(true);
+    },
 
     setDismissed: (
       id: number,

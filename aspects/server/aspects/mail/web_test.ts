@@ -220,6 +220,26 @@ Deno.test("client.tsx pure helpers handle Vim chords, input guards, tab splittin
   };
   Evolu.assert(resolveVimKey({ ...baseKey, key: "j" }).command?.type === "next", "j -> next");
   Evolu.assert(resolveVimKey({ ...baseKey, key: "k" }).command?.type === "prev", "k -> prev");
+  Evolu.assert(
+    resolveVimKey({ ...baseKey, key: "d", ctrlKey: true }).command?.type === "half_page_down",
+    "Ctrl-d -> half_page_down",
+  );
+  Evolu.assert(
+    resolveVimKey({ ...baseKey, key: "u", ctrlKey: true }).command?.type === "half_page_up",
+    "Ctrl-u -> half_page_up",
+  );
+  Evolu.assert(
+    resolveVimKey({ ...baseKey, key: "L" }).command?.type === "next_page",
+    "L -> next_page",
+  );
+  Evolu.assert(
+    resolveVimKey({ ...baseKey, key: "H" }).command?.type === "prev_page",
+    "H -> prev_page",
+  );
+  Evolu.assert(
+    resolveVimKey({ ...baseKey, key: "]", altKey: true, altGraph: true }).command?.type === "next_page",
+    "AltGr ] -> next_page on German/EU keyboards",
+  );
   Evolu.assert(resolveVimKey({ ...baseKey, key: "e" }).command?.type === "toggle_done", "e -> toggle_done");
   Evolu.assert(resolveVimKey({ ...baseKey, key: "1" }).command?.type === "set_window", "1 -> 7d window");
   const startG = resolveVimKey({ ...baseKey, key: "g" });
