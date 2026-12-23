@@ -18,6 +18,18 @@
   "workdir": {
     "access": "readwrite"
   },
+  "linux": {
+    "af_unix_mediation": "pathname",
+    "isolate": {
+      "ipc": true,
+      "uts": true,
+      "mounts": true,
+      "extra_masks": [
+        "$HOME/Memex/area",
+        "$HOME/wienfluss"
+      ]
+    }
+  },
   "environment": {
     "set_vars": {
       "IN_SANDBOX": "1",
@@ -50,6 +62,14 @@
     "read_file": [
       "$HOME/.config/mise/config.toml",
       "$HOME/.local/state/vimrc_background"
+    ],
+    "unix_socket": [
+      "$XDG_RUNTIME_DIR/bus",
+      "$XDG_RUNTIME_DIR/wayland-1",
+      "/tmp/tmux-$UID/default"
+    ],
+    "unix_socket_dir_bind": [
+      "$HOME/.cache/agent-browser"
     ]
   }
 }

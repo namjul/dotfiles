@@ -5,45 +5,28 @@ function sandbox
     set argv $argv[3..]
   end
 
-  if not set -q SANDBOX_BLOCKED_FOLDERS
-    echo sandbox: SANDBOX_BLOCKED_FOLDERS unset >&2
-    return 1
-  end
-
-  for folder in (string split : $SANDBOX_BLOCKED_FOLDERS)
-    if not test -d $folder
-      echo sandbox: missing $folder >&2
-    end
-  end
-
   set -l target_cmd $argv
   if test (count $argv) -eq 0
     set target_cmd fish --no-config
   end
 
-  set -l tmpfs_args
-  for folder in (string split : $SANDBOX_BLOCKED_FOLDERS)
-    set -a tmpfs_args --tmpfs $folder
-  end
-
-  # Mask host agent/keyring sockets (Linux Landlock does not mediate AF_UNIX connect).
-  set -l uid (id -u)
-  for sock_dir in gnupg gcr keyring p11-kit
-    if test -d /run/user/$uid/$sock_dir
-      set -a tmpfs_args --tmpfs /run/user/$uid/$sock_dir
-    end
-  end
+  set -l nono_args --silent --no-diagnostics --profile $profile --allow-cwd
 
   # Mask decrypted wage plaintexts in the current repo so --allow-cwd cannot read them.
   set -l wage_root (git rev-parse --show-toplevel 2>/dev/null; or echo $PWD)
 
   # Grant read access to the repository root so a tool started in a subdirectory can still
   # read repo-level files it walks up to, such as AGENTS.md.
-  set -l repo_read_args
   if test -n "$wage_root"; and not test "$wage_root" = "$PWD"
-    set repo_read_args --read $wage_root
+    set -a nono_args --read $wage_root
   end
 
+  # Niri's socket name includes its PID, so it cannot be written statically in base.json.
+  if set -q NIRI_SOCKET; and test -S "$NIRI_SOCKET"
+    set -a nono_args --allow-unix-socket "$NIRI_SOCKET"
+  end
+
+  set -l wage_binds
   if test -f "$wage_root/.wage.config"
     for line in (cat "$wage_root/.wage.config")
       set line (string trim -- $line)
@@ -51,19 +34,15 @@ function sandbox
         continue
       end
       if test -f "$wage_root/$line"
-        set -a tmpfs_args --ro-bind /dev/null "$wage_root/$line"
+        set -a wage_binds --ro-bind /dev/null "$wage_root/$line"
       end
     end
   end
 
-  bwrap --dev-bind / / \
-        $tmpfs_args \
-        --unshare-ipc \
-        --unshare-uts \
-        --unshare-cgroup-try \
-        --die-with-parent \
-        -- \
-        (mise -C $HOME which nono) run --silent --no-diagnostics --profile $profile --allow-cwd \
-        $repo_read_args \
-        -- $target_cmd
+  set -l nono_bin (mise -C $HOME which nono)
+  if test (count $wage_binds) -gt 0
+    bwrap --dev-bind / / $wage_binds --die-with-parent -- $nono_bin run $nono_args -- $target_cmd
+  else
+    $nono_bin run $nono_args -- $target_cmd
+  end
 end
