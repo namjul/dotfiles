@@ -133,6 +133,34 @@ export const formatCategoryLabel = (name: string): string => {
   }
 };
 
+const SHORT_MONTHS: ReadonlyArray<string> = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+export interface EmptyStateCopy {
+  readonly headline: string;
+  readonly detail: string;
+  readonly actionLabel?: string | undefined;
+  readonly actionKind?: "clear_search" | "all_time" | "goto_action" | "goto_all" | undefined;
+}
+
+export interface InboxPulse {
+  readonly label: string;
+  readonly tone: "urgent" | "action" | "clear";
+  readonly targetTab: string;
+}
+
 export const formatDate = (ms: number): string => {
   const d = new Date(ms);
   if (Number.isNaN(d.getTime())) return "";
@@ -144,9 +172,135 @@ export const formatDate = (ms: number): string => {
   return `${yyyy}-${mm}-${dd} ${hh}:${min}`;
 };
 
+export const formatListDate = (ms: number, nowMs: number = Date.now()): string => {
+  const d = new Date(ms);
+  const now = new Date(nowMs);
+  if (Number.isNaN(d.getTime())) return "";
+
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfMsg = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const dayDiff = Math.round((startOfToday - startOfMsg) / 86_400_000);
+
+  if (dayDiff === 0) {
+    const hh = String(d.getHours()).padStart(2, "0");
+    const min = String(d.getMinutes()).padStart(2, "0");
+    return `Today ${hh}:${min}`;
+  }
+  if (dayDiff === 1) return "Yesterday";
+  if (d.getFullYear() === now.getFullYear()) {
+    return `${SHORT_MONTHS[d.getMonth()] ?? ""} ${d.getDate()}`;
+  }
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+};
+
+export const describeInboxPulse = (
+  categories: ReadonlyArray<CategoryCount>,
+): InboxPulse => {
+  const counts = new Map(categories.map((c) => [c.name, c.count]));
+  const urgent = counts.get("urgent") ?? 0;
+  const action = counts.get("action") ?? 0;
+  if (urgent > 0 && action > 0) {
+    return { label: `${urgent} urgent · ${action} action`, tone: "urgent", targetTab: "urgent" };
+  }
+  if (urgent > 0) {
+    return { label: `${urgent} urgent`, tone: "urgent", targetTab: "urgent" };
+  }
+  if (action > 0) {
+    return { label: `${action} action`, tone: "action", targetTab: "action" };
+  }
+  return { label: "All clear", tone: "clear", targetTab: "all" };
+};
+
+export const describeEmptyState = (params: {
+  readonly activeCategory: string;
+  readonly query: string;
+  readonly window: RecencyWindow;
+  readonly categories: ReadonlyArray<CategoryCount>;
+}): EmptyStateCopy => {
+  const trimmedQ = params.query.trim();
+  if (trimmedQ.length > 0) {
+    return {
+      headline: `Nothing matched "${trimmedQ}".`,
+      detail: params.window !== "all"
+        ? `Only searched the last ${params.window} in ${formatCategoryLabel(params.activeCategory)}.`
+        : `Try another keyword or widen to All.`,
+      actionLabel: params.window !== "all" ? "Search All time" : "Clear search",
+      actionKind: params.window !== "all" ? "all_time" : "clear_search",
+    };
+  }
+  if (params.window !== "all") {
+    return {
+      headline: `Quiet stretch — nothing in the last ${params.window}.`,
+      detail: `Older mail is still indexed in the archive.`,
+      actionLabel: "Show All time",
+      actionKind: "all_time",
+    };
+  }
+
+  const counts = new Map(params.categories.map((c) => [c.name, c.count]));
+  switch (params.activeCategory) {
+    case "urgent":
+      return (counts.get("action") ?? 0) > 0
+        ? {
+          headline: "Nothing on fire.",
+          detail: "Zero urgent messages right now.",
+          actionLabel: "Check Action",
+          actionKind: "goto_action",
+        }
+        : {
+          headline: "Nothing on fire.",
+          detail: "Zero urgent messages right now.",
+          actionLabel: "Browse All",
+          actionKind: "goto_all",
+        };
+    case "action":
+      return {
+        headline: "Desk clear.",
+        detail: "Nothing waiting on a reply or decision.",
+        actionLabel: "Browse All",
+        actionKind: "goto_all",
+      };
+    case "review":
+      return {
+        headline: "Nothing uncertain left to check.",
+        detail: "Every classified message met the confidence threshold.",
+      };
+    case "done":
+      return {
+        headline: "Nothing tucked away yet.",
+        detail: "Press e on any message (or tap Done) to clear it from triage.",
+      };
+    default:
+      return {
+        headline: `All quiet in ${formatCategoryLabel(params.activeCategory)}.`,
+        detail: "No messages sit in this view right now.",
+      };
+  }
+};
+
 export const formatSender = (msg: Pick<MessageSummary, "fromName" | "fromAddress">): string => {
   if (msg.fromName && msg.fromAddress) return `${msg.fromName} <${msg.fromAddress}>`;
   return msg.fromName || msg.fromAddress || "(unknown sender)";
+};
+
+export const formatShortSender = (
+  msg: Pick<MessageSummary, "fromName" | "fromAddress">,
+): string => msg.fromName.trim() || msg.fromAddress.trim() || "(unknown sender)";
+
+export const describeRowTag = (
+  msg: MessageSummary,
+  activeCategory: string,
+): string | undefined => {
+  if (msg.dismissedAt !== undefined && activeCategory !== "done") return "done";
+  if (msg.needsReview && activeCategory !== "review") return "review";
+  if (activeCategory === "all" && msg.category) return formatCategoryLabel(msg.category);
+  if (activeCategory === "urgent" && msg.needsAction) return "action";
+  if (activeCategory === "action" && msg.urgency === "high") return "urgent";
+  if (activeCategory === "action" && msg.urgency === "low") return "soon";
+  return undefined;
 };
 
 export const buildAppUrl = (params: {
@@ -455,6 +609,7 @@ const AttachmentBar = ({
 const MessageReaderPane = ({
   msg,
   loading,
+  listEmpty,
   forceText,
   onToggleViewMode,
   onToggleDone,
@@ -462,6 +617,7 @@ const MessageReaderPane = ({
 }: {
   readonly msg: MessageDetail | undefined;
   readonly loading: boolean;
+  readonly listEmpty: boolean;
   readonly forceText: boolean;
   readonly onToggleViewMode: () => void;
   readonly onToggleDone: (msg: MessageDetail) => void;
@@ -470,17 +626,34 @@ const MessageReaderPane = ({
   if (loading && msg === undefined) {
     return (
       <div className={TW_CARD}>
-        <p className="text-sm opacity-65 m-0">Loading message...</p>
+        <p className="text-sm opacity-65 m-0">Loading message…</p>
       </div>
     );
   }
   if (msg === undefined) {
     return (
       <div className={`${TW_CARD} min-h-48 items-center justify-center text-center`}>
-        <p className="text-sm opacity-65 m-0">
-          Select a message or press <kbd className="font-mono px-1.5 py-0.5 rounded border border-neutral-400/50 text-xs">j</kbd> /{" "}
-          <kbd className="font-mono px-1.5 py-0.5 rounded border border-neutral-400/50 text-xs">k</kbd> to read.
-        </p>
+        {listEmpty
+          ? (
+            <div className="grid gap-2 justify-items-center">
+              <p className="text-sm font-medium m-0">Clear horizon.</p>
+              <p className="text-xs opacity-65 m-0">
+                Jump with{" "}
+                <kbd className="font-mono px-1.5 py-0.5 rounded border border-neutral-400/50">gu</kbd> Urgent,{" "}
+                <kbd className="font-mono px-1.5 py-0.5 rounded border border-neutral-400/50">ga</kbd> Action,{" "}
+                <kbd className="font-mono px-1.5 py-0.5 rounded border border-neutral-400/50">gi</kbd> All, or{" "}
+                <kbd className="font-mono px-1.5 py-0.5 rounded border border-neutral-400/50">/</kbd> Search.
+              </p>
+            </div>
+          )
+          : (
+            <p className="text-sm opacity-65 m-0">
+              Select a message or press{" "}
+              <kbd className="font-mono px-1.5 py-0.5 rounded border border-neutral-400/50 text-xs">j</kbd> /{" "}
+              <kbd className="font-mono px-1.5 py-0.5 rounded border border-neutral-400/50 text-xs">k</kbd> to read,{" "}
+              <kbd className="font-mono px-1.5 py-0.5 rounded border border-neutral-400/50 text-xs">?</kbd> for shortcuts.
+            </p>
+          )}
       </div>
     );
   }
@@ -614,6 +787,19 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
   const { triage, archive } = useMemo(
     () => splitNavCategories(categories, activeCategory),
     [categories, activeCategory],
+  );
+
+  const pulse = useMemo(() => describeInboxPulse(categories), [categories]);
+
+  const emptyState = useMemo(
+    () =>
+      describeEmptyState({
+        activeCategory,
+        query,
+        window: windowVal,
+        categories,
+      }),
+    [activeCategory, query, windowVal, categories],
   );
 
   const messageCollection = useMemo(
@@ -1083,9 +1269,25 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
                   g…
                 </span>
               )
-              : null}
-            {listLoading
+              : listLoading
               ? <span className="font-mono text-xs opacity-60">loading…</span>
+              : indexReady
+              ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void loadList({ cat: pulse.targetTab, q: "", win: windowVal, page: 1 })}
+                  className={
+                    pulse.tone === "urgent"
+                      ? `${TW_PILL_URGENT} cursor-pointer`
+                      : pulse.tone === "action"
+                      ? `${TW_PILL_ON} cursor-pointer`
+                      : `${TW_PILL_DONE} cursor-pointer`
+                  }
+                >
+                  {pulse.label}
+                </button>
+              )
               : null}
           </div>
 
@@ -1096,7 +1298,7 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
                 type="search"
                 value={searchDraft}
                 onChange={(e) => setSearchDraft(e.target.value)}
-                placeholder="Search subject, sender, body… (/)"
+                placeholder="Find an invoice, flight, or sender… (/)"
                 className="flex-1 min-h-10 lg:min-h-8 px-3 py-1.5 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm"
               />
             </Field.Root>
@@ -1245,7 +1447,7 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
               </section>
 
               <div className="grid gap-4 lg:grid-cols-[minmax(320px,420px)_1fr] lg:items-start">
-                <section className={mobileShowingDetail ? "hidden lg:grid gap-3" : "grid gap-3"}>
+                <section className={mobileShowingDetail ? "hidden lg:grid gap-3 min-w-0" : "grid gap-3 min-w-0"}>
                   <div className="flex justify-between items-center font-mono text-xs opacity-65">
                     <span>
                       {list.total} message{list.total === 1 ? "" : "s"}
@@ -1258,14 +1460,68 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
                   {list.items.length === 0
                     ? (
                       <div className={TW_CARD}>
-                        <p className="text-sm opacity-70 m-0">No messages match this view.</p>
+                        <p className="text-sm font-medium m-0">{emptyState.headline}</p>
+                        <p className="text-xs opacity-65 m-0">{emptyState.detail}</p>
+                        {emptyState.actionLabel && emptyState.actionKind
+                          ? (
+                            <div>
+                              <button
+                                type="button"
+                                className={TW_BTN}
+                                onClick={() => {
+                                  switch (emptyState.actionKind) {
+                                    case "clear_search":
+                                      setSearchDraft("");
+                                      void loadList({
+                                        cat: activeCategory,
+                                        q: "",
+                                        win: windowVal,
+                                        page: 1,
+                                      });
+                                      break;
+                                    case "all_time":
+                                      void loadList({
+                                        cat: activeCategory,
+                                        q: query,
+                                        win: "all",
+                                        page: 1,
+                                      });
+                                      break;
+                                    case "goto_action":
+                                      void loadList({
+                                        cat: "action",
+                                        q: query,
+                                        win: windowVal,
+                                        page: 1,
+                                      });
+                                      break;
+                                    case "goto_all":
+                                      void loadList({
+                                        cat: "all",
+                                        q: query,
+                                        win: windowVal,
+                                        page: 1,
+                                      });
+                                      break;
+                                  }
+                                }}
+                              >
+                                {emptyState.actionLabel}
+                              </button>
+                            </div>
+                          )
+                          : null}
                       </div>
                     )
                     : (
-                      <ScrollArea.Root className="relative flex flex-col overflow-hidden rounded-xl border border-neutral-300 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 lg:max-h-[calc(100vh-15.5rem)]">
-                        <ScrollArea.Viewport className="h-full w-full overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                          <ScrollArea.Content>
+                      <ScrollArea.Root className="relative flex flex-col w-full min-w-0 overflow-hidden rounded-xl border border-neutral-300 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 lg:max-h-[calc(100vh-15.5rem)]">
+                        <ScrollArea.Viewport className="h-full w-full min-w-0 overflow-y-auto overflow-x-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                          <ScrollArea.Content
+                            style={{ minWidth: 0, width: "100%" }}
+                            className="w-full max-w-full min-w-0! overflow-x-hidden"
+                          >
                             <Listbox.Root
+                              className="w-full min-w-0"
                               collection={messageCollection}
                               value={selectedId !== undefined ? [String(selectedId)] : []}
                               onValueChange={(details) => {
@@ -1274,47 +1530,75 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
                               }}
                               deselectable={false}
                             >
-                              <Listbox.Content className="divide-y divide-neutral-200 dark:divide-neutral-800 outline-none">
-                                {messageCollection.items.map((msg) => (
-                                  <Listbox.Item
-                                    key={msg.id}
-                                    item={msg}
-                                    ref={(el) => {
-                                      if (el) rowRefs.current.set(msg.id, el);
-                                      else rowRefs.current.delete(msg.id);
-                                    }}
-                                    className="w-full text-left block px-3.5 py-3 cursor-pointer border-l-2 border-l-transparent transition-colors hover:bg-amber-500/5 data-[selected]:border-l-amber-500 data-[selected]:bg-amber-500/10"
-                                  >
-                                    <div className="flex justify-between items-baseline gap-2">
-                                      <span className="font-semibold text-sm truncate">
-                                        {formatSender(msg)}
-                                      </span>
-                                      <span className="font-mono text-[11px] opacity-60 whitespace-nowrap">
-                                        {formatDate(msg.dateMs)}
-                                      </span>
-                                    </div>
-                                    <div className="flex flex-wrap items-center gap-1 mt-0.5">
-                                      <Listbox.ItemText className="text-sm font-medium break-words">
+                              <Listbox.Content className="w-full min-w-0 divide-y divide-neutral-200/70 dark:divide-neutral-800/80 outline-none">
+                                {messageCollection.items.map((msg) => {
+                                  const rowTag = describeRowTag(msg, activeCategory);
+                                  const dotClass = msg.dismissedAt !== undefined
+                                    ? "bg-emerald-500/80"
+                                    : msg.urgency === "high"
+                                    ? "bg-red-500"
+                                    : msg.urgency === "low" || msg.needsAction
+                                    ? "bg-amber-400"
+                                    : undefined;
+                                  return (
+                                    <Listbox.Item
+                                      key={msg.id}
+                                      item={msg}
+                                      ref={(el) => {
+                                        if (el) rowRefs.current.set(msg.id, el);
+                                        else rowRefs.current.delete(msg.id);
+                                      }}
+                                      className="w-full min-w-0 overflow-hidden text-left block pl-3 pr-4 py-2.5 cursor-pointer border-l-2 border-l-transparent transition-colors hover:bg-neutral-200/40 dark:hover:bg-neutral-800/50 data-[selected]:border-l-amber-500 data-[selected]:bg-amber-500/10"
+                                    >
+                                      <div className="flex items-center justify-between gap-2 min-w-0">
+                                        <span className="flex items-center gap-2 min-w-0 flex-1">
+                                          {dotClass
+                                            ? (
+                                              <span
+                                                className={`h-1.5 w-1.5 rounded-full shrink-0 ${dotClass}`}
+                                                aria-hidden="true"
+                                              />
+                                            )
+                                            : null}
+                                          <span className="min-w-0 truncate font-medium text-sm">
+                                            {formatShortSender(msg)}
+                                          </span>
+                                        </span>
+                                        <span className="shrink-0 flex items-center gap-1.5 font-mono text-[11px] opacity-55 whitespace-nowrap">
+                                          {msg.attachmentCount > 0
+                                            ? (
+                                              <span title={`${msg.attachmentCount} attachment(s)`}>
+                                                📎{msg.attachmentCount > 1 ? msg.attachmentCount : ""}
+                                              </span>
+                                            )
+                                            : null}
+                                          <span title={formatDate(msg.dateMs)}>
+                                            {formatListDate(msg.dateMs)}
+                                          </span>
+                                        </span>
+                                      </div>
+                                      <Listbox.ItemText className="block truncate text-[13px] text-neutral-700 dark:text-neutral-200 mt-0.5">
                                         {msg.subject}
                                       </Listbox.ItemText>
-                                      <TriagePills msg={msg} />
-                                      {msg.attachmentCount > 0
+                                      {msg.snippet || rowTag
                                         ? (
-                                          <span className={TW_PILL}>
-                                            {msg.attachmentCount} att{msg.attachmentCount === 1 ? "" : "s"}
-                                          </span>
+                                          <div className="flex items-baseline justify-between gap-2 mt-0.5 min-w-0">
+                                            <p className="min-w-0 flex-1 text-xs text-neutral-500 dark:text-neutral-400 truncate m-0">
+                                              {msg.snippet}
+                                            </p>
+                                            {rowTag
+                                              ? (
+                                                <span className="shrink-0 font-mono text-[10px] uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                                                  {rowTag}
+                                                </span>
+                                              )
+                                              : null}
+                                          </div>
                                         )
                                         : null}
-                                    </div>
-                                    {msg.snippet
-                                      ? (
-                                        <p className="text-xs opacity-65 truncate mt-0.5 m-0">
-                                          {msg.snippet}
-                                        </p>
-                                      )
-                                      : null}
-                                  </Listbox.Item>
-                                ))}
+                                    </Listbox.Item>
+                                  );
+                                })}
                               </Listbox.Content>
                             </Listbox.Root>
                           </ScrollArea.Content>
@@ -1382,10 +1666,11 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
                     : null}
                 </section>
 
-                <section className={mobileShowingDetail ? "block" : "hidden lg:block"}>
+                <section className={mobileShowingDetail ? "block min-w-0" : "hidden lg:block min-w-0"}>
                   <MessageReaderPane
                     msg={selectedDetail}
                     loading={detailLoading}
+                    listEmpty={list.items.length === 0}
                     forceText={forceText}
                     onToggleViewMode={() => setForceText((v) => !v)}
                     onToggleDone={handleToggleDone}

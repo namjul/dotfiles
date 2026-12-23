@@ -229,38 +229,62 @@ export const loadOidcConfigFromEnv = (
   };
 };
 
+export const pickDefaultCategory = (
+  categories: ReadonlyArray<CategoryCount>,
+): string => {
+  const counts = new Map(categories.map((c) => [c.name, c.count]));
+  for (const preferred of ["urgent", "action", "review", "personal"]) {
+    if ((counts.get(preferred) ?? 0) > 0) return preferred;
+  }
+  return "all";
+};
+
 const queryViewData = (
   store: MailWebStore,
   params: {
     readonly query: string;
-    readonly category: string;
+    readonly category: string | undefined;
     readonly window: RecencyWindow;
     readonly page: number;
   },
-): Evolu.Result<MessagesApiResponse, string> => {
+): Evolu.Result<MessagesApiResponse & { readonly resolvedCategory: string }, string> => {
   const sinceDays = windowToSinceDays(params.window);
   const catsRes = store.listCategories({ sinceDays });
   if (!catsRes.ok) return Evolu.err(formatStoreError(catsRes.error));
   if (!catsRes.value) {
-    return Evolu.ok({ indexReady: false, categories: [], list: EMPTY_LIST });
+    return Evolu.ok({
+      indexReady: false,
+      categories: [],
+      list: EMPTY_LIST,
+      resolvedCategory: params.category ?? "all",
+    });
   }
+
+  const resolvedCategory = params.category ??
+    (params.query.trim().length > 0 ? "all" : pickDefaultCategory(catsRes.value));
 
   const listRes = store.listMessages({
     query: params.query || undefined,
-    category: params.category,
+    category: resolvedCategory,
     sinceDays,
     page: params.page,
     pageSize: PAGE_SIZE,
   });
   if (!listRes.ok) return Evolu.err(formatStoreError(listRes.error));
   if (!listRes.value) {
-    return Evolu.ok({ indexReady: false, categories: [], list: EMPTY_LIST });
+    return Evolu.ok({
+      indexReady: false,
+      categories: [],
+      list: EMPTY_LIST,
+      resolvedCategory,
+    });
   }
 
   return Evolu.ok({
     indexReady: true,
     categories: catsRes.value,
     list: listRes.value,
+    resolvedCategory,
   });
 };
 
@@ -351,14 +375,14 @@ export const createMailApp = (options: MailWebOptions): Hono => {
   const serveApp = async (c: Context, explicitMessageId?: number): Promise<Response> => {
     const userEmail = await getUserEmail(c, disableAuth);
     const query = c.req.query("q") ?? "";
-    const activeCategory = c.req.query("cat") || "all";
+    const explicitCategory = c.req.query("cat")?.trim() || undefined;
     const window = parseRecencyWindow(c.req.query("win"));
     const page = parsePositiveIntParam(c.req.query("page")) ?? 1;
     const selectedId = explicitMessageId ?? parsePositiveIntParam(c.req.query("m"));
 
     const viewRes = queryViewData(store, {
       query,
-      category: activeCategory,
+      category: explicitCategory,
       window,
       page,
     });
@@ -377,7 +401,7 @@ export const createMailApp = (options: MailWebOptions): Hono => {
         indexReady: viewRes.value.indexReady,
         categories: viewRes.value.categories,
         list: viewRes.value.list,
-        activeCategory,
+        activeCategory: viewRes.value.resolvedCategory,
         query,
         window,
         selectedMessage,
@@ -401,7 +425,11 @@ export const createMailApp = (options: MailWebOptions): Hono => {
 
     const viewRes = queryViewData(store, { query, category, window, page });
     if (!viewRes.ok) return c.json({ error: viewRes.error }, 500);
-    return c.json(viewRes.value);
+    return c.json({
+      indexReady: viewRes.value.indexReady,
+      categories: viewRes.value.categories,
+      list: viewRes.value.list,
+    });
   });
 
   app.get("/api/messages/:id", (c) => {

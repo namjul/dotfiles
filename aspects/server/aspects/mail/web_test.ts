@@ -3,6 +3,9 @@ import * as Path from "node:path";
 import {
   applyOptimisticDismiss,
   buildAppUrl,
+  describeEmptyState,
+  describeInboxPulse,
+  formatListDate,
   parseClassification,
   resolveVimKey,
   splitNavCategories,
@@ -14,6 +17,7 @@ import {
   loadOidcConfigFromEnv,
   type MailInitialPayload,
   type MessagesApiResponse,
+  pickDefaultCategory,
 } from "./web.ts";
 
 Deno.test("loadOidcConfigFromEnv validates env with Evolu and redacts secrets", () => {
@@ -118,6 +122,16 @@ Deno.test("mail-web serves initial payload, JSON APIs, local Done/Undo, HTML CSP
     );
 
     const app = createMailApp({ store, disableAuthForTesting: true });
+
+    // Root with no ?cat= lands on the highest-signal non-empty triage view (urgent here).
+    const defaultRootRes = await app.request("/");
+    Evolu.assert(defaultRootRes.status === 200, "default root should return 200");
+    const defaultMatch = (await defaultRootRes.text()).match(
+      /<script type="application\/json" id="initial-state">([\s\S]*?)<\/script>/,
+    );
+    Evolu.assert(defaultMatch !== null, "default initial-state script missing");
+    const defaultInitial = JSON.parse(defaultMatch![1]!) as MailInitialPayload;
+    Evolu.assert(defaultInitial.activeCategory === "urgent", "root should default to urgent when urgent items exist");
 
     // Root renders HTML shell with safe #initial-state JSON and client.js script.
     const rootRes = await app.request("/?cat=urgent&m=1");
@@ -306,4 +320,43 @@ Deno.test("client.tsx pure helpers handle Vim chords, input guards, tab splittin
     JSON.stringify({ model: "typesafe/jev-1.16", answers: { category: { choice: "work", probabilities: { work: 0.9 } } } }),
   );
   Evolu.assert(parsedCls?.model === "typesafe/jev-1.16" && parsedCls.rows.length === 1, "parseClassification mismatch");
+
+  // Delightful defaults: smart landing tab, inbox pulse, relative list dates, and contextual empty states.
+  Evolu.assert(
+    pickDefaultCategory([{ name: "all", count: 5 }, { name: "action", count: 2 }]) === "action",
+    "should land on action when urgent is empty",
+  );
+  Evolu.assert(
+    pickDefaultCategory([{ name: "all", count: 5 }]) === "all",
+    "should fall back to all when no triage or personal items exist",
+  );
+  const pulseBusy = describeInboxPulse([{ name: "urgent", count: 2 }, { name: "action", count: 3 }]);
+  Evolu.assert(pulseBusy.tone === "urgent" && pulseBusy.label === "2 urgent · 3 action", "busy pulse mismatch");
+  const pulseClear = describeInboxPulse([{ name: "all", count: 10 }]);
+  Evolu.assert(pulseClear.tone === "clear" && pulseClear.label === "All clear", "clear pulse mismatch");
+
+  const refNow = new Date(2026, 11, 24, 15, 0).getTime();
+  const sameDay = new Date(2026, 11, 24, 9, 5).getTime();
+  const prevDay = new Date(2026, 11, 23, 18, 0).getTime();
+  const earlierYear = new Date(2026, 5, 10, 12, 0).getTime();
+  const oldYear = new Date(2024, 2, 4, 12, 0).getTime();
+  Evolu.assert(formatListDate(sameDay, refNow) === "Today 09:05", "same-day date mismatch");
+  Evolu.assert(formatListDate(prevDay, refNow) === "Yesterday", "yesterday date mismatch");
+  Evolu.assert(formatListDate(earlierYear, refNow) === "Jun 10", "same-year date mismatch");
+  Evolu.assert(formatListDate(oldYear, refNow) === "2024-03-04", "old-year date mismatch");
+
+  const emptyUrgent = describeEmptyState({
+    activeCategory: "urgent",
+    query: "",
+    window: "all",
+    categories: [{ name: "all", count: 10 }, { name: "action", count: 2 }],
+  });
+  Evolu.assert(emptyUrgent.actionKind === "goto_action", "empty urgent should link to action when available");
+  const emptyWindow = describeEmptyState({
+    activeCategory: "all",
+    query: "",
+    window: "7d",
+    categories: [{ name: "all", count: 0 }],
+  });
+  Evolu.assert(emptyWindow.actionKind === "all_time", "empty 7d window should offer Show All time");
 });
