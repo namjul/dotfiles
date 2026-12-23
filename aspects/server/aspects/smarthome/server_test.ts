@@ -2,13 +2,20 @@ import * as Evolu from "@evolu/common";
 import { machineFromJSON } from "xstate";
 import {
   applySnapshot,
+  buildZigbeeDeviceUrl,
   collectNewNotices,
   computeControlDisplay,
   computeToggleNext,
+  dedupePresets,
+  formatControlShortLabel,
   formatCouplingBadge,
   formatHeaderStatus,
+  formatSliderValue,
+  groupCouplingsByDevice,
   type InitialPayload,
+  isBoilerplateDescription,
   selectEnumControlKind,
+  shouldShowSyncBadge,
   summarizeTransitions,
   transitionSlider,
 } from "./client.tsx";
@@ -42,6 +49,7 @@ const FLOALT_DEVICES_JSON = [
   { friendly_name: "Coordinator", type: "Coordinator" },
   {
     friendly_name: "studio_light_floalt",
+    ieee_address: "0x804b50fffef513b2",
     type: "Router",
     software_build_id: "2.3.087",
     definition: {
@@ -300,6 +308,7 @@ Deno.test("Engine codecs, Z2M discovery, coupling suggestions, 24h trajectory, r
       // Deliver bridge/devices through the MQTT seam
       broker.deliver("zigbee2mqtt/bridge/devices", FLOALT_DEVICES_JSON);
       assertEquals(engine.getDevices().length, 2, "discovers non-Coordinator devices");
+      assertEquals(engine.getDevices()[0]!.ieeeAddress, "0x804b50fffef513b2", "captures ieee_address");
       assertEquals(engine.getDevices()[0]!.softwareBuildId, "2.3.087", "captures software_build_id");
       assertEquals(
         engine.getDevices()[0]!.controls.map((c) => `${c.property}:${c.type}:${c.stateful ? "stateful" : "cmd"}`),
@@ -881,4 +890,91 @@ Deno.test("Client controller enforces monotonic snapshots, control display, slid
     ["ui:press -> (publish)"],
     "summarizes action-only transitions",
   );
+
+  // Device grouping, preset deduplication, percentage brightness, boilerplate & quiet-status filtering
+  const brightnessMachine: MachineView = {
+    ...toggleMachine,
+    id: MachineId.orThrow("studio_light_floalt_brightness"),
+    description: "Control studio_light_floalt brightness",
+    sync: { state: "synced", pending: undefined, error: undefined },
+    control: { type: "slider", device: "studio_light_floalt", property: "brightness", event: "ui:set", label: "Studio Light Floalt brightness", min: 0, max: 254, stateful: true },
+  };
+  const colorTempMachine: MachineView = {
+    ...toggleMachine,
+    id: MachineId.orThrow("studio_light_floalt_color_temp"),
+    description: "Control studio_light_floalt color_temp",
+    sync: { state: "synced", pending: undefined, error: undefined },
+    control: { type: "slider", device: "studio_light_floalt", property: "color_temp", event: "ui:set", label: "Studio Light Floalt color temp", min: 250, max: 454, unit: "mired", stateful: true },
+  };
+  const effectMachine: MachineView = {
+    ...toggleMachine,
+    id: MachineId.orThrow("studio_light_floalt_effect"),
+    description: "Control studio_light_floalt effect",
+    sync: undefined,
+    control: { type: "select", device: "studio_light_floalt", property: "effect", event: "ui:set", label: "Studio Light Floalt effect", values: ["blink", "breathe", "okay"], stateful: false },
+  };
+  const stateMachine: MachineView = {
+    ...toggleMachine,
+    id: MachineId.orThrow("studio_light_floalt_state"),
+    description: "Toggle studio_light_floalt state",
+    sync: { state: "synced", pending: undefined, error: undefined },
+    control: { type: "toggle", device: "studio_light_floalt", property: "state", event: "ui:press", label: "Studio Light Floalt state", stateful: true },
+  };
+  const customUngrouped: MachineView = { ...toggleMachine, id: MachineId.orThrow("custom_raw"), control: undefined };
+
+  const grouped = groupCouplingsByDevice([effectMachine, colorTempMachine, stateMachine, brightnessMachine, customUngrouped]);
+  assertEquals(grouped.groups.length, 1, "groups 4 device couplings into 1 device card");
+  assertEquals(grouped.groups[0]?.title, "Studio Light Floalt", "humanizes device title");
+  assertEquals(grouped.groups[0]?.power?.id, "studio_light_floalt_state", "promotes state toggle to device header");
+  assertEquals(
+    grouped.groups[0]?.primary.map((m) => m.control?.property),
+    ["brightness", "color_temp"],
+    "orders primary controls brightness then color_temp",
+  );
+  assertEquals(grouped.groups[0]?.secondary.map((m) => m.control?.property), ["effect"], "separates write-only commands into secondary");
+  assertEquals(grouped.ungrouped.map((m) => m.id), ["custom_raw"], "preserves ungrouped custom couplings");
+
+  assertEquals(
+    dedupePresets([
+      { name: "coolest", value: 250 },
+      { name: "cool", value: 250 },
+      { name: "neutral", value: 370 },
+      { name: "warm", value: 454 },
+      { name: "warmest", value: 454 },
+    ]),
+    [
+      { name: "cool", value: 250 },
+      { name: "neutral", value: 370 },
+      { name: "warm", value: 454 },
+    ],
+    "dedupes colliding preset values keeping shorter name",
+  );
+  assertEquals(formatSliderValue(brightnessMachine.control!, 0), "0%", "formats brightness 0 as 0%");
+  assertEquals(formatSliderValue(brightnessMachine.control!, 127), "50%", "formats brightness 127 as 50%");
+  assertEquals(formatSliderValue(brightnessMachine.control!, 254), "100%", "formats brightness 254 as 100%");
+  assertEquals(formatSliderValue(colorTempMachine.control!, 454), "454 mired", "formats non-brightness slider with unit");
+  assertEquals(formatControlShortLabel(colorTempMachine.control!), "Color temp", "strips repeated device prefix from control label");
+  assertEquals(isBoilerplateDescription(brightnessMachine), true, "detects auto-generated Control description");
+  assertEquals(isBoilerplateDescription(stateMachine), true, "detects auto-generated Toggle description");
+  assertEquals(isBoilerplateDescription({ ...brightnessMachine, description: "Desk lamp dimmer" }), false, "preserves custom description");
+  assertEquals(shouldShowSyncBadge(brightnessMachine), false, "hides synced badge in steady state");
+  assertEquals(shouldShowSyncBadge(effectMachine), false, "hides ready badge in steady state");
+  assertEquals(shouldShowSyncBadge(toggleMachine), true, "shows pending badge");
+  assertEquals(shouldShowSyncBadge(erroredMachine), true, "shows reverted badge");
+  assertEquals(
+    buildZigbeeDeviceUrl("https://zigbee.homelab.xyz/", "0x804b50fffef513b2", "exposes"),
+    "https://zigbee.homelab.xyz/#/device/0/0x804b50fffef513b2/exposes",
+    "builds Windfront device exposes deep link",
+  );
+  assertEquals(
+    buildZigbeeDeviceUrl("https://zigbee.homelab.xyz", "0x804b50fffef513b2", "info"),
+    "https://zigbee.homelab.xyz/#/device/0/0x804b50fffef513b2/info",
+    "builds Windfront device info deep link",
+  );
+  assertEquals(
+    buildZigbeeDeviceUrl("https://zigbee.homelab.xyz/", undefined, "info"),
+    "https://zigbee.homelab.xyz",
+    "falls back to Z2M root when ieeeAddress is absent",
+  );
+  assertEquals(buildZigbeeDeviceUrl("", "0x804b50fffef513b2"), "", "returns empty string when ZIGBEE_URL unset");
 });

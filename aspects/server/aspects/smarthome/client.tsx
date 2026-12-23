@@ -12,6 +12,8 @@ import { type FormEvent, type JSX, useEffect, useMemo, useRef, useState } from "
 import { createRoot } from "react-dom/client";
 import type { StateNodeJSON } from "xstate";
 import type {
+  ControlPreset,
+  ControlSpec,
   ControlSyncError,
   DiscoveredDevice,
   LiveStateSnapshot,
@@ -50,6 +52,19 @@ export interface ToastNotice {
   readonly type: "error" | "info";
 }
 
+export interface DeviceCouplingGroup {
+  readonly device: string;
+  readonly title: string;
+  readonly power: MachineView | undefined;
+  readonly primary: ReadonlyArray<MachineView>;
+  readonly secondary: ReadonlyArray<MachineView>;
+}
+
+export interface GroupedCouplings {
+  readonly groups: ReadonlyArray<DeviceCouplingGroup>;
+  readonly ungrouped: ReadonlyArray<MachineView>;
+}
+
 export const applySnapshot = (
   current: LiveStateSnapshot,
   incoming: LiveStateSnapshot | undefined,
@@ -78,6 +93,110 @@ export const computeToggleNext = (shown: unknown): "ON" | "OFF" | undefined =>
 export const selectEnumControlKind = (values: ReadonlyArray<string>): "segment" | "select" =>
   values.length > 0 && values.length <= 5 ? "segment" : "select";
 
+export const humanizeDeviceName = (name: string): string =>
+  name
+    .split(/[_-]+/)
+    .filter(Boolean)
+    .map((part) => `${part[0]!.toUpperCase()}${part.slice(1)}`)
+    .join(" ");
+
+export const formatControlShortLabel = (control: ControlSpec): string => {
+  const deviceTitle = humanizeDeviceName(control.device);
+  let text = control.label.trim();
+  if (text.toLowerCase().startsWith(deviceTitle.toLowerCase())) {
+    text = text.slice(deviceTitle.length).trim();
+  }
+  if (text.length === 0) {
+    text = control.property.replaceAll("_", " ");
+  }
+  return `${text[0]!.toUpperCase()}${text.slice(1)}`;
+};
+
+export const isBoilerplateDescription = (machine: MachineView): boolean => {
+  const c = machine.control;
+  if (c === undefined || machine.description.trim().length === 0) return false;
+  const desc = machine.description.trim();
+  return desc === `Control ${c.device} ${c.property}` || desc === `Toggle ${c.device} ${c.property}`;
+};
+
+export const shouldShowSyncBadge = (machine: MachineView): boolean => {
+  if (machine.sync !== undefined) {
+    return machine.sync.state === "pending" || machine.sync.state === "reverted";
+  }
+  return machine.stateLabel !== "ready";
+};
+
+export const formatSliderValue = (control: ControlSpec, value: number): string => {
+  const min = control.min ?? 0;
+  const max = control.max ?? 254;
+  if (control.property === "brightness" && min === 0 && max > 0) {
+    const pct = Math.round(Math.min(Math.max(value, 0), max) / max * 100);
+    return `${pct}%`;
+  }
+  return control.unit ? `${value} ${control.unit}` : String(value);
+};
+
+export const dedupePresets = (presets: ReadonlyArray<ControlPreset>): ReadonlyArray<ControlPreset> => {
+  const byValue = new Map<number, ControlPreset>();
+  for (const p of presets) {
+    const existing = byValue.get(p.value);
+    if (existing === undefined || p.name.length < existing.name.length) {
+      byValue.set(p.value, p);
+    }
+  }
+  return Array.from(byValue.values()).sort((a, b) => a.value - b.value);
+};
+
+const PRIMARY_PROPERTY_ORDER: Readonly<Record<string, number>> = {
+  brightness: 0,
+  color_temp: 1,
+};
+
+export const groupCouplingsByDevice = (couplings: ReadonlyArray<MachineView>): GroupedCouplings => {
+  const buckets = new Map<string, {
+    power: MachineView | undefined;
+    primary: MachineView[];
+    secondary: MachineView[];
+  }>();
+  const ungrouped: MachineView[] = [];
+
+  for (const m of couplings) {
+    const c = m.control;
+    if (c === undefined) {
+      ungrouped.push(m);
+      continue;
+    }
+    let bucket = buckets.get(c.device);
+    if (bucket === undefined) {
+      bucket = { power: undefined, primary: [], secondary: [] };
+      buckets.set(c.device, bucket);
+    }
+    if (c.property === "state" && c.type === "toggle" && bucket.power === undefined) {
+      bucket.power = m;
+    } else if (m.sync === undefined) {
+      bucket.secondary.push(m);
+    } else {
+      bucket.primary.push(m);
+    }
+  }
+
+  const groups: DeviceCouplingGroup[] = Array.from(buckets.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([device, bucket]) => ({
+      device,
+      title: humanizeDeviceName(device),
+      power: bucket.power,
+      primary: [...bucket.primary].sort((a, b) => {
+        const oa = PRIMARY_PROPERTY_ORDER[a.control?.property ?? ""] ?? 99;
+        const ob = PRIMARY_PROPERTY_ORDER[b.control?.property ?? ""] ?? 99;
+        return oa !== ob ? oa - ob : a.id.localeCompare(b.id);
+      }),
+      secondary: [...bucket.secondary].sort((a, b) => a.id.localeCompare(b.id)),
+    }));
+
+  return { groups, ungrouped };
+};
+
 export const transitionSlider = (state: SliderState, action: SliderAction): SliderState => {
   switch (action.type) {
     case "input":
@@ -89,6 +208,17 @@ export const transitionSlider = (state: SliderState, action: SliderAction): Slid
     case "cancel":
       return state.phase === "dragging" ? { phase: "idle" } : state;
   }
+};
+
+export const buildZigbeeDeviceUrl = (
+  zigbeeUrl: string,
+  ieeeAddress: string | undefined,
+  tab: "info" | "exposes" = "exposes",
+): string => {
+  const base = zigbeeUrl.replace(/\/+$/, "");
+  if (base.length === 0) return "";
+  if (ieeeAddress === undefined || ieeeAddress.length === 0) return base;
+  return `${base}/#/device/0/${encodeURIComponent(ieeeAddress)}/${tab}`;
 };
 
 export const formatHeaderStatus = (snapshot: LiveStateSnapshot, streamState: StreamState): string => {
@@ -178,30 +308,32 @@ export const summarizeTransitions = (node: StateNodeJSON): ReadonlyArray<string>
 // ============================================================================
 
 const TW_CARD =
-  "rounded-xl border border-neutral-300 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 p-4 grid gap-3 content-start";
-const TW_GRID = "grid grid-cols-[repeat(auto-fit,minmax(19rem,1fr))] gap-4";
+  "rounded-xl border border-neutral-300 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 p-4 grid gap-4 content-start";
+const TW_GRID = "grid grid-cols-[repeat(auto-fit,minmax(20rem,1fr))] gap-4";
 const TW_PILL =
-  "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs border border-neutral-300 dark:border-neutral-700";
+  "inline-flex items-center px-2 py-0.5 rounded-full text-[11px] leading-none whitespace-nowrap shrink-0 border border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400";
 const TW_PILL_ON =
-  "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs border border-amber-600 dark:border-amber-400 bg-amber-500/20 font-semibold";
+  "inline-flex items-center px-2 py-0.5 rounded-full text-[11px] leading-none whitespace-nowrap shrink-0 border border-amber-600 dark:border-amber-400 bg-amber-500/20 text-amber-800 dark:text-amber-300 font-semibold";
 const TW_PILL_PENDING =
-  "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs border border-amber-600 dark:border-amber-400 bg-amber-500/20 font-semibold animate-pulse";
+  "inline-flex items-center px-2 py-0.5 rounded-full text-[11px] leading-none whitespace-nowrap shrink-0 border border-amber-600/70 dark:border-amber-400/70 bg-amber-500/15 text-amber-700 dark:text-amber-300 font-medium";
 const TW_PILL_REVERTED =
-  "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs border border-red-600 text-red-600 dark:text-red-400 font-semibold";
+  "inline-flex items-center px-2 py-0.5 rounded-full text-[11px] leading-none whitespace-nowrap shrink-0 border border-red-600/80 bg-red-500/10 text-red-600 dark:text-red-400 font-medium";
 const TW_BTN =
-  "inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md border border-neutral-300 dark:border-neutral-700 text-sm cursor-pointer hover:bg-neutral-200/60 dark:hover:bg-neutral-800/70 disabled:opacity-45 disabled:cursor-wait no-underline transition-colors";
-const TW_BTN_PRIMARY =
-  "inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md border border-amber-600 dark:border-amber-400 bg-amber-500/15 hover:bg-amber-500/25 font-semibold text-sm cursor-pointer disabled:opacity-45 disabled:cursor-wait transition-colors";
+  "inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md border border-neutral-300 dark:border-neutral-700 text-xs font-medium cursor-pointer hover:bg-neutral-200/60 dark:hover:bg-neutral-800/70 disabled:opacity-45 disabled:cursor-wait no-underline transition-colors";
+const TW_BTN_GHOST =
+  "inline-flex items-center justify-center gap-1 px-2 py-1 rounded-md text-xs text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-200/60 dark:hover:bg-neutral-800/70 cursor-pointer disabled:opacity-45 no-underline transition-colors";
+const TW_BTN_SOLID =
+  "inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md border border-neutral-900 dark:border-neutral-200 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-950 font-medium text-xs cursor-pointer hover:opacity-90 disabled:opacity-45 disabled:cursor-wait transition-opacity";
 const TW_BTN_DANGER =
-  "inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md border border-red-600 text-red-600 dark:text-red-400 hover:bg-red-500/10 text-sm cursor-pointer disabled:opacity-45 disabled:cursor-wait transition-colors";
+  "inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md border border-red-600 text-red-600 dark:text-red-400 hover:bg-red-500/10 text-xs font-medium cursor-pointer disabled:opacity-45 disabled:cursor-wait transition-colors";
 const TW_INPUT =
-  "w-full font-mono text-xs p-2.5 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white/60 dark:bg-neutral-950/60 focus:outline-none focus:border-amber-600 dark:focus:border-amber-400";
+  "w-full font-mono text-xs p-2.5 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white/60 dark:bg-neutral-950/60 focus:outline-none focus:border-neutral-500 dark:focus:border-neutral-400";
 const TW_DIALOG_BACKDROP =
   "fixed inset-0 z-40 bg-neutral-950/60 backdrop-blur-xs";
 const TW_DIALOG_POSITIONER =
   "fixed inset-0 z-50 flex items-center justify-center p-4";
 const TW_DIALOG_CONTENT =
-  "w-full max-w-xl rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-5 shadow-2xl grid gap-4 max-h-[90vh] overflow-y-auto";
+  "w-full max-w-2xl rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-5 shadow-2xl grid gap-4 max-h-[90vh] overflow-y-auto";
 
 interface ActOptions {
   readonly method?: "POST" | "PUT" | "DELETE" | undefined;
@@ -308,18 +440,26 @@ const RemoveMachineDialog = ({
       method: "DELETE",
       onError: setError,
     });
-    if (ok) setOpen(false);
+    if (ok) {
+      setOpen(false);
+    }
   };
 
   return (
-    <Dialog.Root open={open} onOpenChange={(details) => setOpen(details.open)}>
-      <Dialog.Trigger className={TW_BTN_DANGER} disabled={busy}>
-        Remove
+    <Dialog.Root open={open} onOpenChange={(details) => { setOpen(details.open); if (!details.open) setError(""); }}>
+      <Dialog.Trigger
+        type="button"
+        className="px-1.5 py-0.5 rounded font-mono text-[11px] leading-none text-neutral-400 dark:text-neutral-600 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 cursor-pointer transition-colors disabled:opacity-45"
+        disabled={busy}
+        title={`Remove ${machine.id}`}
+        aria-label={`Remove ${machine.id}`}
+      >
+        ✕
       </Dialog.Trigger>
       <Portal>
         <Dialog.Backdrop className={TW_DIALOG_BACKDROP} />
         <Dialog.Positioner className={TW_DIALOG_POSITIONER}>
-          <Dialog.Content className={TW_DIALOG_CONTENT}>
+          <Dialog.Content className="w-full max-w-md rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-5 shadow-2xl grid gap-4">
             <div className="grid gap-1">
               <Dialog.Title className="text-base font-semibold">
                 Remove {machine.kind} "{machine.id}"?
@@ -331,7 +471,7 @@ const RemoveMachineDialog = ({
             </div>
             {error ? <p className="text-sm text-red-600 dark:text-red-400 m-0">{error}</p> : null}
             <div className="flex justify-end gap-2">
-              <Dialog.CloseTrigger className={TW_BTN}>Cancel</Dialog.CloseTrigger>
+              <Dialog.CloseTrigger type="button" className={TW_BTN}>Cancel</Dialog.CloseTrigger>
               <button
                 type="button"
                 className={TW_BTN_DANGER}
@@ -348,14 +488,14 @@ const RemoveMachineDialog = ({
   );
 };
 
-const MachineInspector = ({
+const MachineInspectorBody = ({
   machine,
-  inlineBoxes,
+  includeStatechartTab,
   busy,
   act,
 }: {
   readonly machine: MachineView;
-  readonly inlineBoxes: boolean;
+  readonly includeStatechartTab: boolean;
   readonly busy: boolean;
   readonly act: ActFn;
 }): JSX.Element => {
@@ -377,384 +517,191 @@ const MachineInspector = ({
     });
   };
 
-  return (
-    <>
-      {inlineBoxes ? <StateBoxes parent={machine.definition} activeValue={machine.stateValue} /> : null}
-      <Collapsible.Root className="grid gap-2">
-        <Collapsible.Trigger className="flex items-center gap-1.5 text-sm opacity-75 hover:opacity-100 cursor-pointer w-fit">
-          <Collapsible.Indicator className="inline-block text-xs transition-transform data-[state=open]:rotate-90">
-            ▸
-          </Collapsible.Indicator>
-          <span>Statechart, YAML &amp; JSON</span>
-        </Collapsible.Trigger>
-        <Collapsible.Content className="grid gap-3 pt-1">
-          <Tabs.Root defaultValue={inlineBoxes ? "yaml" : "statechart"} className="grid gap-3">
-            <Tabs.List className="flex flex-wrap gap-1 border-b border-neutral-300 dark:border-neutral-800 pb-1.5">
-              {!inlineBoxes
-                ? (
-                  <Tabs.Trigger
-                    value="statechart"
-                    className="px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer opacity-70 hover:opacity-100 data-[selected]:opacity-100 data-[selected]:bg-amber-500/15 data-[selected]:text-amber-700 dark:data-[selected]:text-amber-300"
-                  >
-                    Statechart
-                  </Tabs.Trigger>
-                )
-                : null}
-              <Tabs.Trigger
-                value="yaml"
-                className="px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer opacity-70 hover:opacity-100 data-[selected]:opacity-100 data-[selected]:bg-amber-500/15 data-[selected]:text-amber-700 dark:data-[selected]:text-amber-300"
-              >
-                YAML
-              </Tabs.Trigger>
-              <Tabs.Trigger
-                value="json"
-                className="px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer opacity-70 hover:opacity-100 data-[selected]:opacity-100 data-[selected]:bg-amber-500/15 data-[selected]:text-amber-700 dark:data-[selected]:text-amber-300"
-              >
-                JSON
-              </Tabs.Trigger>
-            </Tabs.List>
-
-            {!inlineBoxes
-              ? (
-                <Tabs.Content value="statechart">
-                  <StateBoxes parent={machine.definition} activeValue={machine.stateValue} />
-                </Tabs.Content>
-              )
-              : null}
-
-            <Tabs.Content value="yaml" className="grid gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <CopyButton value={yamlDraft} label="Copy YAML" />
-                <a className={TW_BTN} href={`/api/machines/${machine.kind}/${machine.id}.yaml`} target="_blank" rel="noreferrer">
-                  Raw YAML
-                </a>
-              </div>
-              <form className="grid gap-2" onSubmit={onSave}>
-                <textarea
-                  name="yaml"
-                  rows={12}
-                  spellCheck={false}
-                  className={TW_INPUT}
-                  value={yamlDraft}
-                  onChange={(e) => setYamlDraft(e.target.value)}
-                />
-                {error ? <p className="text-sm text-red-600 dark:text-red-400 m-0">{error}</p> : null}
-                <div className="flex flex-wrap items-center gap-2">
-                  <button type="submit" className={TW_BTN_PRIMARY} disabled={busy}>
-                    Validate &amp; Save YAML
-                  </button>
-                  <RemoveMachineDialog machine={machine} busy={busy} act={act} />
-                </div>
-              </form>
-            </Tabs.Content>
-
-            <Tabs.Content value="json" className="grid gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <CopyButton value={jsonText} label="Copy JSON" />
-                <a className={TW_BTN} href="https://sketch.stately.ai/" target="_blank" rel="noreferrer">
-                  Open Stately Sketch
-                </a>
-              </div>
-              <pre className="rounded-md border border-neutral-300 dark:border-neutral-700 bg-white/60 dark:bg-neutral-950/60 p-2.5 font-mono text-[11px] overflow-x-auto max-h-72 overflow-y-auto m-0">
-                {jsonText}
-              </pre>
-            </Tabs.Content>
-          </Tabs.Root>
-        </Collapsible.Content>
-      </Collapsible.Root>
-    </>
-  );
-};
-
-// ============================================================================
-// 3. Control Widgets (Ark UI Switch, Slider, SegmentGroup, Select)
-// ============================================================================
-
-const ToggleControl = ({
-  machine,
-  deviceState,
-  busy,
-  act,
-}: {
-  readonly machine: MachineView;
-  readonly deviceState: Readonly<Record<string, unknown>> | undefined;
-  readonly busy: boolean;
-  readonly act: ActFn;
-}): JSX.Element => {
-  const c = machine.control!;
-  const rawShown = computeControlDisplay(machine, deviceState);
-  const shown = typeof rawShown === "string" ? rawShown : "unknown";
-  const isOn = shown === "ON";
-  const isPending = machine.sync?.state === "pending";
-  const eventUrl = `/api/machines/coupling/${machine.id}/event`;
+  const tabCls =
+    "px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 data-[selected]:bg-neutral-200 dark:data-[selected]:bg-neutral-800 data-[selected]:text-neutral-900 dark:data-[selected]:text-neutral-100";
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <Switch.Root
-        checked={isOn}
-        disabled={busy}
-        onCheckedChange={(details) => {
-          const next = details.checked ? "ON" : "OFF";
-          void act(eventUrl, { method: "POST", json: { type: c.event, value: next } });
-        }}
-        className="inline-flex items-center gap-3 cursor-pointer data-[disabled]:opacity-50 data-[disabled]:cursor-wait"
-      >
-        <Switch.Control className="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-neutral-300 dark:border-neutral-700 bg-neutral-200 dark:bg-neutral-800 transition-colors data-[state=checked]:border-amber-600 dark:data-[state=checked]:border-amber-400 data-[state=checked]:bg-amber-500">
-          <Switch.Thumb className="pointer-events-none block h-4 w-4 translate-x-1 rounded-full bg-white shadow-sm transition-transform data-[state=checked]:translate-x-6" />
-        </Switch.Control>
-        <Switch.Label className="text-sm font-medium select-none">
-          {isOn ? "On" : shown === "OFF" ? "Off" : "Unknown"}
-        </Switch.Label>
-        <Switch.HiddenInput />
-      </Switch.Root>
-      <span className={`${isOn ? TW_PILL_ON : TW_PILL}${isPending ? " opacity-60" : ""}`}>
-        {shown === "TOGGLE" ? "toggling..." : shown}
-      </span>
-    </div>
-  );
-};
-
-const SliderControl = ({
-  machine,
-  deviceState,
-  act,
-}: {
-  readonly machine: MachineView;
-  readonly deviceState: Readonly<Record<string, unknown>> | undefined;
-  readonly act: ActFn;
-}): JSX.Element => {
-  const c = machine.control!;
-  const min = c.min ?? 0;
-  const max = c.max ?? 254;
-  const fallback = Math.round((min + max) / 2);
-  const serverVal = computeControlDisplay(machine, deviceState);
-  const displayedServer = typeof serverVal === "number" ? serverVal : fallback;
-  const [slider, setSlider] = useState<SliderState>({ phase: "idle" });
-  const shown = slider.phase === "idle" ? displayedServer : slider.draft;
-  const unitSuffix = c.unit ? ` ${c.unit}` : "";
-  const isPending = machine.sync?.state === "pending";
-  const eventUrl = `/api/machines/coupling/${machine.id}/event`;
-  const presets = c.presets ?? [];
-
-  const commit = (value: number): void => {
-    setSlider((s) => transitionSlider(s, { type: "commit", value }));
-    void act(eventUrl, { method: "POST", json: { type: c.event, value } })
-      .finally(() => setSlider((s) => transitionSlider(s, { type: "settled" })));
-  };
-
-  return (
-    <div className="grid gap-3">
-      <Slider.Root
-        min={min}
-        max={max}
-        value={[shown]}
-        onValueChange={(details) => {
-          const v = details.value[0];
-          if (v !== undefined) {
-            setSlider((s) => transitionSlider(s, { type: "input", value: v }));
-          }
-        }}
-        onValueChangeEnd={(details) => {
-          const v = details.value[0];
-          if (v !== undefined) {
-            commit(v);
-          }
-        }}
-        className="grid gap-2"
-      >
-        <div className="flex items-center justify-between gap-2 text-xs">
-          <span className="font-mono opacity-60">{min}{unitSuffix}</span>
-          <span className={`font-mono text-sm font-semibold${isPending ? " opacity-60" : ""}`}>
-            {shown}{unitSuffix}
-          </span>
-          <span className="font-mono opacity-60">{max}{unitSuffix}</span>
-        </div>
-        <Slider.Control className="relative flex items-center h-6 select-none touch-none">
-          <Slider.Track className="relative h-2 flex-1 rounded-full bg-neutral-200 dark:bg-neutral-800 overflow-hidden">
-            <Slider.Range className="absolute h-full bg-amber-600 dark:bg-amber-500 rounded-full" />
-          </Slider.Track>
-          <Slider.Thumb
-            index={0}
-            className="block h-5 w-5 rounded-full border-2 border-amber-600 dark:border-amber-400 bg-white dark:bg-neutral-950 shadow cursor-grab active:cursor-grabbing focus:outline-none focus:ring-2 focus:ring-amber-500/50 transition-transform data-[dragging]:scale-110"
-          >
-            <Slider.HiddenInput />
-          </Slider.Thumb>
-        </Slider.Control>
-        {presets.length > 0
-          ? (
-            <Slider.MarkerGroup className="relative h-4 text-[10px] font-mono opacity-65">
-              {presets.map((p) => (
-                <Slider.Marker
-                  key={`${p.name}-${p.value}`}
-                  value={p.value}
-                  className="text-[10px] font-mono opacity-65 data-[state=at-value]:opacity-100 data-[state=at-value]:font-semibold"
-                >
-                  {p.name}
-                </Slider.Marker>
-              ))}
-            </Slider.MarkerGroup>
-          )
+    <Tabs.Root defaultValue={includeStatechartTab ? "statechart" : "yaml"} className="grid gap-3">
+      <Tabs.List className="flex flex-wrap gap-1 border-b border-neutral-200 dark:border-neutral-800 pb-2">
+        {includeStatechartTab
+          ? <Tabs.Trigger value="statechart" className={tabCls}>Statechart</Tabs.Trigger>
           : null}
-      </Slider.Root>
-      {presets.length > 0
+        <Tabs.Trigger value="yaml" className={tabCls}>YAML</Tabs.Trigger>
+        <Tabs.Trigger value="json" className={tabCls}>JSON</Tabs.Trigger>
+      </Tabs.List>
+
+      {includeStatechartTab
         ? (
-          <div className="flex flex-wrap gap-1.5">
-            {presets.map((p) => (
-              <button
-                key={`${p.name}-${p.value}`}
-                type="button"
-                className={shown === p.value ? TW_BTN_PRIMARY : TW_BTN}
-                onClick={() => commit(p.value)}
-              >
-                {p.name}
-              </button>
-            ))}
-          </div>
+          <Tabs.Content value="statechart">
+            <StateBoxes parent={machine.definition} activeValue={machine.stateValue} />
+          </Tabs.Content>
         )
         : null}
-    </div>
+
+      <Tabs.Content value="yaml" className="grid gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <CopyButton value={yamlDraft} label="Copy YAML" />
+          <a className={TW_BTN} href={`/api/machines/${machine.kind}/${machine.id}.yaml`} target="_blank" rel="noreferrer">
+            Raw YAML
+          </a>
+        </div>
+        <form className="grid gap-2.5" onSubmit={onSave}>
+          <textarea
+            name="yaml"
+            rows={12}
+            spellCheck={false}
+            className={TW_INPUT}
+            value={yamlDraft}
+            onChange={(e) => setYamlDraft(e.target.value)}
+          />
+          {error ? <p className="text-sm text-red-600 dark:text-red-400 m-0">{error}</p> : null}
+          <div>
+            <button type="submit" className={TW_BTN_SOLID} disabled={busy}>
+              Validate &amp; Save YAML
+            </button>
+          </div>
+        </form>
+      </Tabs.Content>
+
+      <Tabs.Content value="json" className="grid gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <CopyButton value={jsonText} label="Copy JSON" />
+          <a className={TW_BTN} href="https://sketch.stately.ai/" target="_blank" rel="noreferrer">
+            Open Stately Sketch
+          </a>
+        </div>
+        <pre className="rounded-md border border-neutral-300 dark:border-neutral-700 bg-white/60 dark:bg-neutral-950/60 p-2.5 font-mono text-[11px] overflow-x-auto max-h-80 overflow-y-auto m-0">
+          {jsonText}
+        </pre>
+      </Tabs.Content>
+    </Tabs.Root>
   );
 };
 
-const EnumControl = ({
+const InspectorDialogButton = ({
   machine,
-  deviceState,
   busy,
   act,
 }: {
   readonly machine: MachineView;
-  readonly deviceState: Readonly<Record<string, unknown>> | undefined;
   readonly busy: boolean;
   readonly act: ActFn;
 }): JSX.Element => {
-  const c = machine.control!;
-  const values = c.values ?? [];
-  const stateful = machine.sync !== undefined;
-  const serverRaw = computeControlDisplay(machine, deviceState);
-  const serverVal = typeof serverRaw === "string" && values.includes(serverRaw) ? serverRaw : (values[0] ?? "");
-  const [cmdVal, setCmdVal] = useState(values[0] ?? "");
-  const eventUrl = `/api/machines/coupling/${machine.id}/event`;
-  const kind = selectEnumControlKind(values);
-  const collection = useMemo(() => createListCollection({ items: [...values] }), [values]);
+  const [open, setOpen] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [removeError, setRemoveError] = useState("");
 
-  const currentVal = stateful ? serverVal : cmdVal;
-
-  const triggerValue = (next: string): void => {
-    if (stateful) {
-      void act(eventUrl, { method: "POST", json: { type: c.event, value: next } });
-    } else {
-      setCmdVal(next);
+  const onRemove = async (): Promise<void> => {
+    const ok = await act(`/api/machines/${machine.kind}/${machine.id}`, {
+      method: "DELETE",
+      onError: setRemoveError,
+    });
+    if (ok) {
+      setConfirmRemove(false);
+      setOpen(false);
     }
   };
 
-  if (kind === "segment") {
-    return (
-      <div className="flex flex-wrap items-center gap-2.5">
-        <SegmentGroup.Root
-          value={currentVal}
-          disabled={busy}
-          onValueChange={(details) => {
-            if (details.value !== null) triggerValue(details.value);
-          }}
-          className="inline-flex flex-wrap rounded-lg border border-neutral-300 dark:border-neutral-700 bg-neutral-200/50 dark:bg-neutral-950/60 p-0.5 gap-0.5"
-        >
-          {values.map((v) => (
-            <SegmentGroup.Item
-              key={v}
-              value={v}
-              className="px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors opacity-75 hover:opacity-100 data-[state=checked]:opacity-100 data-[state=checked]:bg-amber-500/20 data-[state=checked]:text-amber-800 dark:data-[state=checked]:text-amber-300 data-[state=checked]:font-semibold"
-            >
-              <SegmentGroup.ItemText>{v}</SegmentGroup.ItemText>
-              <SegmentGroup.ItemControl />
-              <SegmentGroup.ItemHiddenInput />
-            </SegmentGroup.Item>
-          ))}
-        </SegmentGroup.Root>
-        {!stateful
-          ? (
-            <button
-              type="button"
-              className={TW_BTN_PRIMARY}
-              disabled={busy}
-              onClick={() => void act(eventUrl, { method: "POST", json: { type: c.event, value: cmdVal } })}
-            >
-              Trigger
-            </button>
-          )
-          : null}
-      </div>
-    );
-  }
-
   return (
-    <div className="flex flex-wrap items-center gap-2.5">
-      <Select.Root
-        collection={collection}
-        value={currentVal ? [currentVal] : []}
-        disabled={busy}
-        onValueChange={(details) => {
-          const picked = details.value[0];
-          if (picked !== undefined) triggerValue(picked);
-        }}
-        className="min-w-40"
+    <Dialog.Root
+      open={open}
+      onOpenChange={(details) => {
+        setOpen(details.open);
+        if (!details.open) {
+          setConfirmRemove(false);
+          setRemoveError("");
+        }
+      }}
+    >
+      <Dialog.Trigger
+        type="button"
+        className="px-1.5 py-0.5 rounded font-mono text-[11px] leading-none text-neutral-400 dark:text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-200/70 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
+        title={`Inspect ${machine.id} statechart, YAML & JSON`}
       >
-        <Select.Control>
-          <Select.Trigger className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white/60 dark:bg-neutral-950/60 text-sm cursor-pointer">
-            <Select.ValueText placeholder="Select value" />
-            <Select.Indicator className="text-xs opacity-60">▾</Select.Indicator>
-          </Select.Trigger>
-        </Select.Control>
-        <Portal>
-          <Select.Positioner className="z-50">
-            <Select.Content className="rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-lg p-1 grid gap-0.5 max-h-60 overflow-y-auto min-w-[var(--reference-width)]">
-              {collection.items.map((item) => (
-                <Select.Item
-                  key={item}
-                  item={item}
-                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-sm cursor-pointer data-[highlighted]:bg-neutral-200/70 dark:data-[highlighted]:bg-neutral-800 data-[state=checked]:font-semibold"
-                >
-                  <Select.ItemText>{item}</Select.ItemText>
-                  <Select.ItemIndicator className="text-amber-600 dark:text-amber-400">✓</Select.ItemIndicator>
-                </Select.Item>
-              ))}
-            </Select.Content>
-          </Select.Positioner>
-        </Portal>
-        <Select.HiddenSelect />
-      </Select.Root>
-      {!stateful
-        ? (
-          <button
-            type="button"
-            className={TW_BTN_PRIMARY}
-            disabled={busy}
-            onClick={() => void act(eventUrl, { method: "POST", json: { type: c.event, value: cmdVal } })}
-          >
-            Trigger
-          </button>
-        )
-        : null}
-    </div>
+        {"{}"}
+      </Dialog.Trigger>
+      <Portal>
+        <Dialog.Backdrop className={TW_DIALOG_BACKDROP} />
+        <Dialog.Positioner className={TW_DIALOG_POSITIONER}>
+          <Dialog.Content className={TW_DIALOG_CONTENT}>
+            <div className="flex justify-between items-start gap-2">
+              <div className="grid gap-0.5">
+                <Dialog.Title className="text-base font-semibold flex items-center gap-2">
+                  <span>{machine.control?.label ?? machine.id}</span>
+                  <span className={couplingPillClass(machine)}>{formatCouplingBadge(machine)}</span>
+                </Dialog.Title>
+                <Dialog.Description className="font-mono text-xs opacity-65">
+                  {machine.kind}/{machine.id}
+                </Dialog.Description>
+              </div>
+              <Dialog.CloseTrigger type="button" className={TW_BTN_GHOST}>✕</Dialog.CloseTrigger>
+            </div>
+            <MachineInspectorBody
+              machine={machine}
+              includeStatechartTab={true}
+              busy={busy}
+              act={act}
+            />
+            <div className="pt-3 border-t border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-2">
+              {removeError ? <span className="text-xs text-red-600 dark:text-red-400">{removeError}</span> : <span />}
+              {confirmRemove
+                ? (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs opacity-75">Remove "{machine.id}"?</span>
+                    <button
+                      type="button"
+                      className={TW_BTN}
+                      disabled={busy}
+                      onClick={() => setConfirmRemove(false)}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className={TW_BTN_DANGER}
+                      disabled={busy}
+                      onClick={() => void onRemove()}
+                    >
+                      Confirm remove
+                    </button>
+                  </div>
+                )
+                : (
+                  <button
+                    type="button"
+                    className={TW_BTN_DANGER}
+                    disabled={busy}
+                    onClick={() => setConfirmRemove(true)}
+                  >
+                    Remove {machine.kind}
+                  </button>
+                )}
+            </div>
+          </Dialog.Content>
+        </Dialog.Positioner>
+      </Portal>
+    </Dialog.Root>
   );
 };
 
-const ControlWidget = ({
+const MachineRowActions = ({
   machine,
-  deviceState,
   busy,
   act,
 }: {
   readonly machine: MachineView;
-  readonly deviceState: Readonly<Record<string, unknown>> | undefined;
   readonly busy: boolean;
   readonly act: ActFn;
-}): JSX.Element | null => {
-  const c = machine.control;
-  if (c === undefined) return null;
-  if (c.type === "toggle") return <ToggleControl machine={machine} deviceState={deviceState} busy={busy} act={act} />;
-  if (c.type === "slider") return <SliderControl machine={machine} deviceState={deviceState} act={act} />;
-  return <EnumControl machine={machine} deviceState={deviceState} busy={busy} act={act} />;
-};
+}): JSX.Element => (
+  <div className="inline-flex items-center gap-0.5 shrink-0">
+    <InspectorDialogButton machine={machine} busy={busy} act={act} />
+    <RemoveMachineDialog machine={machine} busy={busy} act={act} />
+  </div>
+);
+
+// ============================================================================
+// 3. Control Widgets (Compact Rows Inside Device Cards)
+// ============================================================================
 
 const FailurePanel = ({
   machineId,
@@ -810,6 +757,418 @@ const FailurePanel = ({
   </div>
 );
 
+const PowerSwitch = ({
+  machine,
+  deviceState,
+  busy,
+  act,
+}: {
+  readonly machine: MachineView;
+  readonly deviceState: Readonly<Record<string, unknown>> | undefined;
+  readonly busy: boolean;
+  readonly act: ActFn;
+}): JSX.Element => {
+  const c = machine.control!;
+  const rawShown = computeControlDisplay(machine, deviceState);
+  const shown = typeof rawShown === "string" ? rawShown : "unknown";
+  const isOn = shown === "ON";
+  const isPending = machine.sync?.state === "pending";
+  const eventUrl = `/api/machines/coupling/${machine.id}/event`;
+
+  return (
+    <div className="flex items-center gap-2 shrink-0 h-6">
+      {shown !== "ON" && shown !== "OFF"
+        ? <span className={TW_PILL}>{shown === "TOGGLE" ? "toggling..." : "unknown"}</span>
+        : null}
+      {shouldShowSyncBadge(machine)
+        ? <span className={couplingPillClass(machine)}>{formatCouplingBadge(machine)}</span>
+        : null}
+      <Switch.Root
+        checked={isOn}
+        disabled={busy}
+        onCheckedChange={(details) => {
+          const next = details.checked ? "ON" : "OFF";
+          void act(eventUrl, { method: "POST", json: { type: c.event, value: next } });
+        }}
+        aria-label={c.label}
+        className={`inline-flex items-center cursor-pointer data-[disabled]:opacity-50 data-[disabled]:cursor-wait${isPending ? " opacity-70" : ""}`}
+      >
+        <Switch.Control className="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-neutral-300 dark:border-neutral-700 bg-neutral-200 dark:bg-neutral-800 transition-colors data-[state=checked]:border-amber-600 dark:data-[state=checked]:border-amber-400 data-[state=checked]:bg-amber-500">
+          <Switch.Thumb className="pointer-events-none block h-4 w-4 translate-x-1 rounded-full bg-white shadow-sm transition-transform data-[state=checked]:translate-x-6" />
+        </Switch.Control>
+        <Switch.HiddenInput />
+      </Switch.Root>
+      <MachineRowActions machine={machine} busy={busy} act={act} />
+    </div>
+  );
+};
+
+const SliderRow = ({
+  machine,
+  deviceState,
+  deviceIsOn,
+  busy,
+  act,
+}: {
+  readonly machine: MachineView;
+  readonly deviceState: Readonly<Record<string, unknown>> | undefined;
+  readonly deviceIsOn: boolean;
+  readonly busy: boolean;
+  readonly act: ActFn;
+}): JSX.Element => {
+  const c = machine.control!;
+  const min = c.min ?? 0;
+  const max = c.max ?? 254;
+  const fallback = Math.round((min + max) / 2);
+  const serverVal = computeControlDisplay(machine, deviceState);
+  const displayedServer = typeof serverVal === "number" ? serverVal : fallback;
+  const [slider, setSlider] = useState<SliderState>({ phase: "idle" });
+  const shown = slider.phase === "idle" ? displayedServer : slider.draft;
+  const isPending = machine.sync?.state === "pending";
+  const isColorTemp = c.property === "color_temp";
+  const eventUrl = `/api/machines/coupling/${machine.id}/event`;
+  const presets = useMemo(() => dedupePresets(c.presets ?? []), [c.presets]);
+
+  const commit = (value: number): void => {
+    setSlider((s) => transitionSlider(s, { type: "commit", value }));
+    void act(eventUrl, { method: "POST", json: { type: c.event, value } })
+      .finally(() => setSlider((s) => transitionSlider(s, { type: "settled" })));
+  };
+
+  const trackCls = isColorTemp
+    ? "relative h-2 flex-1 rounded-full bg-gradient-to-r from-sky-300/70 via-neutral-200/80 to-amber-400/80 dark:from-sky-400/35 dark:via-neutral-700/70 dark:to-amber-500/60 overflow-hidden"
+    : "relative h-2 flex-1 rounded-full bg-neutral-200 dark:bg-neutral-800 overflow-hidden";
+  const rangeCls = isColorTemp
+    ? "absolute h-full bg-transparent"
+    : deviceIsOn
+      ? "absolute h-full bg-amber-500 rounded-full"
+      : "absolute h-full bg-neutral-400 dark:bg-neutral-600 rounded-full";
+  const thumbCls = deviceIsOn
+    ? "block h-4 w-4 rounded-full border-2 border-amber-600 dark:border-amber-400 bg-white dark:bg-neutral-950 shadow cursor-grab active:cursor-grabbing focus:outline-none focus:ring-2 focus:ring-amber-500/50 transition-transform data-[dragging]:scale-125"
+    : "block h-4 w-4 rounded-full border-2 border-neutral-400 dark:border-neutral-500 bg-white dark:bg-neutral-950 shadow cursor-grab active:cursor-grabbing focus:outline-none focus:ring-2 focus:ring-neutral-400/50 transition-transform data-[dragging]:scale-125";
+
+  return (
+    <div className="grid gap-1.5">
+      <div className="flex items-center justify-between gap-2 h-6">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-xs font-medium text-neutral-600 dark:text-neutral-300 truncate">
+            {formatControlShortLabel(c)}
+          </span>
+          {shouldShowSyncBadge(machine)
+            ? <span className={couplingPillClass(machine)}>{formatCouplingBadge(machine)}</span>
+            : null}
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span className={`font-mono text-xs font-semibold tabular-nums${isPending ? " opacity-60" : ""}`}>
+            {formatSliderValue(c, shown)}
+          </span>
+          <MachineRowActions machine={machine} busy={busy} act={act} />
+        </div>
+      </div>
+
+      {!isBoilerplateDescription(machine) && machine.description
+        ? <p className="text-xs opacity-60 m-0">{machine.description}</p>
+        : null}
+
+      <Slider.Root
+        min={min}
+        max={max}
+        value={[shown]}
+        onValueChange={(details) => {
+          const v = details.value[0];
+          if (v !== undefined) {
+            setSlider((s) => transitionSlider(s, { type: "input", value: v }));
+          }
+        }}
+        onValueChangeEnd={(details) => {
+          const v = details.value[0];
+          if (v !== undefined) {
+            commit(v);
+          }
+        }}
+        aria-label={[c.label]}
+      >
+        <Slider.Control className="relative flex items-center h-5 select-none touch-none">
+          <Slider.Track className={trackCls}>
+            <Slider.Range className={rangeCls} />
+          </Slider.Track>
+          <Slider.Thumb index={0} className={thumbCls}>
+            <Slider.HiddenInput />
+          </Slider.Thumb>
+        </Slider.Control>
+      </Slider.Root>
+
+      {presets.length > 0
+        ? (
+          <div className="flex flex-wrap items-center gap-1">
+            {presets.map((p) => {
+              const active = shown === p.value;
+              const chipCls = active
+                ? "px-2 py-0.5 rounded-md text-[11px] font-medium bg-neutral-200 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 cursor-pointer"
+                : "px-2 py-0.5 rounded-md text-[11px] text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-200/50 dark:hover:bg-neutral-800/50 cursor-pointer transition-colors";
+              return (
+                <button
+                  key={`${p.name}-${p.value}`}
+                  type="button"
+                  className={chipCls}
+                  onClick={() => commit(p.value)}
+                >
+                  {p.name}
+                </button>
+              );
+            })}
+          </div>
+        )
+        : null}
+    </div>
+  );
+};
+
+const EnumRow = ({
+  machine,
+  deviceState,
+  busy,
+  act,
+}: {
+  readonly machine: MachineView;
+  readonly deviceState: Readonly<Record<string, unknown>> | undefined;
+  readonly busy: boolean;
+  readonly act: ActFn;
+}): JSX.Element => {
+  const c = machine.control!;
+  const values = c.values ?? [];
+  const stateful = machine.sync !== undefined;
+  const serverRaw = computeControlDisplay(machine, deviceState);
+  const serverVal = typeof serverRaw === "string" && values.includes(serverRaw) ? serverRaw : (values[0] ?? "");
+  const [cmdVal, setCmdVal] = useState(values[0] ?? "");
+  const eventUrl = `/api/machines/coupling/${machine.id}/event`;
+  const kind = selectEnumControlKind(values);
+  const collection = useMemo(() => createListCollection({ items: [...values] }), [values]);
+  const currentVal = stateful ? serverVal : cmdVal;
+
+  const triggerValue = (next: string): void => {
+    if (stateful) {
+      void act(eventUrl, { method: "POST", json: { type: c.event, value: next } });
+    } else {
+      setCmdVal(next);
+    }
+  };
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 min-h-7">
+      <div className="flex items-center gap-2 h-6">
+        <span className="text-xs text-neutral-500 dark:text-neutral-400">
+          {formatControlShortLabel(c)}
+        </span>
+        {shouldShowSyncBadge(machine)
+          ? <span className={couplingPillClass(machine)}>{formatCouplingBadge(machine)}</span>
+          : null}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        {kind === "segment"
+          ? (
+            <SegmentGroup.Root
+              value={currentVal}
+              disabled={busy}
+              onValueChange={(details) => {
+                if (details.value !== null) triggerValue(details.value);
+              }}
+              className="inline-flex flex-wrap rounded-md border border-neutral-300 dark:border-neutral-700 bg-neutral-200/40 dark:bg-neutral-950/60 p-0.5 gap-0.5"
+            >
+              {values.map((v) => (
+                <SegmentGroup.Item
+                  key={v}
+                  value={v}
+                  className="px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer transition-colors text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 data-[state=checked]:bg-white dark:data-[state=checked]:bg-neutral-800 data-[state=checked]:text-neutral-900 dark:data-[state=checked]:text-neutral-100"
+                >
+                  <SegmentGroup.ItemText>{v}</SegmentGroup.ItemText>
+                  <SegmentGroup.ItemControl />
+                  <SegmentGroup.ItemHiddenInput />
+                </SegmentGroup.Item>
+              ))}
+            </SegmentGroup.Root>
+          )
+          : (
+            <Select.Root
+              collection={collection}
+              value={currentVal ? [currentVal] : []}
+              disabled={busy}
+              onValueChange={(details) => {
+                const picked = details.value[0];
+                if (picked !== undefined) triggerValue(picked);
+              }}
+              className="min-w-32"
+            >
+              <Select.Control>
+                <Select.Trigger className="w-full flex items-center justify-between gap-2 px-2 py-1 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white/60 dark:bg-neutral-950/60 text-xs cursor-pointer">
+                  <Select.ValueText placeholder="Select" />
+                  <Select.Indicator className="text-[10px] opacity-60">▾</Select.Indicator>
+                </Select.Trigger>
+              </Select.Control>
+              <Portal>
+                <Select.Positioner className="z-50">
+                  <Select.Content className="rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-lg p-1 grid gap-0.5 max-h-60 overflow-y-auto min-w-[var(--reference-width)]">
+                    {collection.items.map((item) => (
+                      <Select.Item
+                        key={item}
+                        item={item}
+                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs cursor-pointer data-[highlighted]:bg-neutral-200/70 dark:data-[highlighted]:bg-neutral-800 data-[state=checked]:font-semibold"
+                      >
+                        <Select.ItemText>{item}</Select.ItemText>
+                        <Select.ItemIndicator className="text-neutral-700 dark:text-neutral-200">✓</Select.ItemIndicator>
+                      </Select.Item>
+                    ))}
+                  </Select.Content>
+                </Select.Positioner>
+              </Portal>
+              <Select.HiddenSelect />
+            </Select.Root>
+          )}
+        {!stateful
+          ? (
+            <button
+              type="button"
+              className={TW_BTN}
+              disabled={busy}
+              onClick={() => void act(eventUrl, { method: "POST", json: { type: c.event, value: cmdVal } })}
+            >
+              Run
+            </button>
+          )
+          : null}
+        <MachineRowActions machine={machine} busy={busy} act={act} />
+      </div>
+    </div>
+  );
+};
+
+const NonPowerControlRow = ({
+  machine,
+  deviceState,
+  deviceIsOn,
+  zigbeeUrl,
+  busy,
+  act,
+}: {
+  readonly machine: MachineView;
+  readonly deviceState: Readonly<Record<string, unknown>> | undefined;
+  readonly deviceIsOn: boolean;
+  readonly zigbeeUrl: string;
+  readonly busy: boolean;
+  readonly act: ActFn;
+}): JSX.Element => {
+  const c = machine.control!;
+  return (
+    <div className="grid gap-2">
+      {c.type === "slider"
+        ? <SliderRow machine={machine} deviceState={deviceState} deviceIsOn={deviceIsOn} busy={busy} act={act} />
+        : c.type === "toggle"
+        ? (
+          <div className="flex items-center justify-between gap-2 h-6">
+            <span className="text-xs font-medium text-neutral-600 dark:text-neutral-300 truncate">
+              {formatControlShortLabel(c)}
+            </span>
+            <PowerSwitch machine={machine} deviceState={deviceState} busy={busy} act={act} />
+          </div>
+        )
+        : <EnumRow machine={machine} deviceState={deviceState} busy={busy} act={act} />}
+      {machine.sync?.error
+        ? <FailurePanel machineId={machine.id} error={machine.sync.error} zigbeeUrl={zigbeeUrl} act={act} />
+        : null}
+    </div>
+  );
+};
+
+const DeviceControlCard = ({
+  group,
+  deviceState,
+  zigbeeUrl,
+  busy,
+  act,
+}: {
+  readonly group: DeviceCouplingGroup;
+  readonly deviceState: Readonly<Record<string, unknown>> | undefined;
+  readonly zigbeeUrl: string;
+  readonly busy: boolean;
+  readonly act: ActFn;
+}): JSX.Element => {
+  const powerShown = group.power !== undefined
+    ? computeControlDisplay(group.power, deviceState)
+    : deviceState?.state;
+  const deviceIsOn = powerShown === "ON";
+  const knownOff = powerShown === "OFF";
+
+  return (
+    <article
+      className={`rounded-xl border p-4 grid gap-4 content-start transition-colors ${
+        deviceIsOn
+          ? "border-amber-600/40 dark:border-amber-500/35 bg-neutral-50 dark:bg-neutral-900"
+          : "border-neutral-300 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900"
+      }`}
+    >
+      <div className="flex items-center justify-between gap-3 h-6">
+        {zigbeeUrl
+          ? (
+            <a
+              className="font-semibold text-sm tracking-tight truncate hover:underline"
+              href={zigbeeUrl}
+              target="_blank"
+              rel="noreferrer"
+              title="Open in Zigbee2MQTT"
+            >
+              {group.title}
+            </a>
+          )
+          : <span className="font-semibold text-sm tracking-tight truncate">{group.title}</span>}
+        {group.power !== undefined
+          ? <PowerSwitch machine={group.power} deviceState={deviceState} busy={busy} act={act} />
+          : null}
+      </div>
+
+      {group.power?.sync?.error
+        ? <FailurePanel machineId={group.power.id} error={group.power.sync.error} zigbeeUrl={zigbeeUrl} act={act} />
+        : null}
+
+      {group.primary.length > 0
+        ? (
+          <div className={`grid gap-4 transition-opacity${knownOff ? " opacity-50 hover:opacity-85" : ""}`}>
+            {group.primary.map((m) => (
+              <NonPowerControlRow
+                key={m.id}
+                machine={m}
+                deviceState={deviceState}
+                deviceIsOn={deviceIsOn}
+                zigbeeUrl={zigbeeUrl}
+                busy={busy}
+                act={act}
+              />
+            ))}
+          </div>
+        )
+        : null}
+
+      {group.secondary.length > 0
+        ? (
+          <div className="pt-3 border-t border-neutral-200 dark:border-neutral-800 grid gap-2.5">
+            {group.secondary.map((m) => (
+              <NonPowerControlRow
+                key={m.id}
+                machine={m}
+                deviceState={deviceState}
+                deviceIsOn={deviceIsOn}
+                zigbeeUrl={zigbeeUrl}
+                busy={busy}
+                act={act}
+              />
+            ))}
+          </div>
+        )
+        : null}
+    </article>
+  );
+};
+
 // ============================================================================
 // 4. Section Cards & Modals
 // ============================================================================
@@ -823,35 +1182,34 @@ const SuggestionCard = ({
   readonly busy: boolean;
   readonly act: ActFn;
 }): JSX.Element => (
-  <article className={TW_CARD}>
+  <article className="rounded-xl border border-neutral-300 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 p-3.5 grid gap-2.5 content-start">
     <div className="flex justify-between items-center gap-2">
-      <span className="font-semibold">{suggestion.label}</span>
+      <span className="font-medium text-sm">{suggestion.label}</span>
       <span className={TW_PILL}>{suggestion.controlType}</span>
     </div>
-    <p className="text-sm opacity-65 m-0">{suggestion.description}</p>
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center justify-between gap-2">
       <button
         type="button"
-        className={TW_BTN_PRIMARY}
+        className={TW_BTN_SOLID}
         disabled={busy}
         onClick={() => void act(`/api/machines/coupling/${suggestion.id}`, { method: "PUT", text: suggestion.yaml })}
       >
         Add coupling
       </button>
+      <Collapsible.Root className="w-full grid gap-2">
+        <Collapsible.Trigger className="flex items-center gap-1 text-xs opacity-60 hover:opacity-100 cursor-pointer w-fit">
+          <Collapsible.Indicator className="inline-block text-[10px] transition-transform data-[state=open]:rotate-90">
+            ▸
+          </Collapsible.Indicator>
+          <span>YAML</span>
+        </Collapsible.Trigger>
+        <Collapsible.Content>
+          <pre className="rounded-md border border-neutral-300 dark:border-neutral-700 bg-white/60 dark:bg-neutral-950/60 p-2 font-mono text-[11px] overflow-x-auto max-h-48 overflow-y-auto m-0">
+            {suggestion.yaml}
+          </pre>
+        </Collapsible.Content>
+      </Collapsible.Root>
     </div>
-    <Collapsible.Root className="grid gap-2">
-      <Collapsible.Trigger className="flex items-center gap-1.5 text-sm opacity-75 hover:opacity-100 cursor-pointer w-fit">
-        <Collapsible.Indicator className="inline-block text-xs transition-transform data-[state=open]:rotate-90">
-          ▸
-        </Collapsible.Indicator>
-        <span>Preview YAML</span>
-      </Collapsible.Trigger>
-      <Collapsible.Content>
-        <pre className="rounded-md border border-neutral-300 dark:border-neutral-700 bg-white/60 dark:bg-neutral-950/60 p-2.5 font-mono text-[11px] overflow-x-auto max-h-56 overflow-y-auto m-0">
-          {suggestion.yaml}
-        </pre>
-      </Collapsible.Content>
-    </Collapsible.Root>
   </article>
 );
 
@@ -885,7 +1243,7 @@ const CreateMachineDialog = ({
 
   return (
     <Dialog.Root open={open} onOpenChange={(details) => setOpen(details.open)}>
-      <Dialog.Trigger className={TW_BTN_PRIMARY}>
+      <Dialog.Trigger className={TW_BTN}>
         + New machine
       </Dialog.Trigger>
       <Portal>
@@ -901,7 +1259,7 @@ const CreateMachineDialog = ({
                   Define an XState v6 MachineJSON coupling or trajectory in YAML.
                 </Dialog.Description>
               </div>
-              <Dialog.CloseTrigger className={TW_BTN}>Close</Dialog.CloseTrigger>
+              <Dialog.CloseTrigger className={TW_BTN_GHOST}>✕</Dialog.CloseTrigger>
             </div>
             <form className="grid gap-3" onSubmit={(e) => void onSubmit(e)}>
               <div className="flex flex-wrap items-center gap-2">
@@ -918,7 +1276,7 @@ const CreateMachineDialog = ({
                     <SegmentGroup.Item
                       key={k}
                       value={k}
-                      className="px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer opacity-75 hover:opacity-100 data-[state=checked]:opacity-100 data-[state=checked]:bg-amber-500/20 data-[state=checked]:font-semibold"
+                      className="px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 data-[state=checked]:bg-white dark:data-[state=checked]:bg-neutral-800 data-[state=checked]:text-neutral-900 dark:data-[state=checked]:text-neutral-100"
                     >
                       <SegmentGroup.ItemText>{k}</SegmentGroup.ItemText>
                       <SegmentGroup.ItemControl />
@@ -947,7 +1305,7 @@ const CreateMachineDialog = ({
               {error ? <p className="text-sm text-red-600 dark:text-red-400 m-0">{error}</p> : null}
               <div className="flex justify-end gap-2">
                 <Dialog.CloseTrigger className={TW_BTN}>Cancel</Dialog.CloseTrigger>
-                <button type="submit" className={TW_BTN_PRIMARY} disabled={busy}>
+                <button type="submit" className={TW_BTN_SOLID} disabled={busy}>
                   Validate &amp; Create
                 </button>
               </div>
@@ -963,14 +1321,28 @@ const DeviceCard = ({
   device,
   otaLabel,
   scalarLine,
+  zigbeeDeviceUrl,
 }: {
   readonly device: DiscoveredDevice;
   readonly otaLabel: string;
   readonly scalarLine: string;
+  readonly zigbeeDeviceUrl: string;
 }): JSX.Element => (
   <article className={TW_CARD}>
     <div className="flex justify-between items-center gap-2">
-      <span className="font-semibold">{device.friendlyName}</span>
+      {zigbeeDeviceUrl
+        ? (
+          <a
+            className="font-semibold text-sm hover:underline"
+            href={zigbeeDeviceUrl}
+            target="_blank"
+            rel="noreferrer"
+            title="Open device in Zigbee2MQTT"
+          >
+            {humanizeDeviceName(device.friendlyName)} ↗
+          </a>
+        )
+        : <span className="font-semibold text-sm">{humanizeDeviceName(device.friendlyName)}</span>}
       <div className="flex flex-wrap items-center gap-1.5">
         {device.vendor || device.model
           ? <span className={TW_PILL}>{[device.vendor, device.model].filter(Boolean).join(" · ")}</span>
@@ -979,10 +1351,10 @@ const DeviceCard = ({
       </div>
     </div>
     {device.description && device.description !== device.friendlyName
-      ? <p className="text-sm opacity-65 m-0">{device.description}</p>
+      ? <p className="text-xs opacity-65 m-0">{device.description}</p>
       : null}
     <div className="flex flex-wrap items-center gap-1.5">
-      {device.controls.map((c) => <span key={c.property} className={TW_PILL}>{c.property} ({c.type})</span>)}
+      {device.controls.map((c) => <span key={c.property} className={TW_PILL}>{c.property}</span>)}
       {device.inputs.map((inp) => <span key={inp} className={TW_PILL}>in: {inp}</span>)}
       {otaLabel ? <span className={TW_PILL_ON}>{otaLabel}</span> : null}
     </div>
@@ -995,7 +1367,7 @@ const DeviceCard = ({
 // ============================================================================
 
 const TAB_TRIGGER_CLS =
-  "inline-flex items-center gap-2 px-3 py-2 text-sm font-medium border-b-2 border-transparent cursor-pointer opacity-70 hover:opacity-100 data-[selected]:opacity-100 data-[selected]:border-amber-600 dark:data-[selected]:border-amber-400 transition-colors";
+  "inline-flex items-center gap-2 px-3 py-2 text-sm font-medium border-b-2 border-transparent cursor-pointer text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 data-[selected]:text-neutral-900 dark:data-[selected]:text-neutral-100 data-[selected]:border-neutral-900 dark:data-[selected]:border-neutral-100 transition-colors";
 
 export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }): JSX.Element => {
   const [snapshot, setSnapshot] = useState<LiveStateSnapshot>(initial.snapshot);
@@ -1073,23 +1445,31 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
     setSnapshot((cur) => ({ ...cur, logs }));
   };
 
+  const grouped = useMemo(() => groupCouplingsByDevice(snapshot.couplings), [snapshot.couplings]);
+  const deviceIeeeByName = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const d of snapshot.devices) {
+      if (d.ieeeAddress) map.set(d.friendlyName, d.ieeeAddress);
+    }
+    return map;
+  }, [snapshot.devices]);
   const headerDegraded = streamState === "reconnecting" || snapshot.brokerState === "disconnected";
 
   return (
     <>
       <main className="max-w-5xl mx-auto p-6 grid gap-6">
-        <header className="flex flex-wrap justify-between items-center gap-3 pb-3 border-b border-neutral-300 dark:border-neutral-800">
+        <header className="flex flex-wrap justify-between items-center gap-3 pb-3 border-b border-neutral-200 dark:border-neutral-800">
           <div className="grid gap-0.5">
-            <h1 className="text-2xl font-semibold tracking-tight m-0">smarthome</h1>
-            <div className={headerDegraded ? "font-mono text-xs text-amber-600 dark:text-amber-400" : "font-mono text-xs opacity-65"}>
+            <h1 className="text-xl font-semibold tracking-tight m-0">smarthome</h1>
+            <div className={headerDegraded ? "font-mono text-xs text-amber-600 dark:text-amber-400" : "font-mono text-xs opacity-55"}>
               {formatHeaderStatus(snapshot, streamState)}
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {initial.zigbeeUrl
               ? (
-                <a className={TW_BTN} href={initial.zigbeeUrl} target="_blank" rel="noreferrer">
-                  Zigbee2MQTT
+                <a className={TW_BTN_GHOST} href={initial.zigbeeUrl} target="_blank" rel="noreferrer">
+                  Zigbee2MQTT ↗
                 </a>
               )
               : null}
@@ -1098,76 +1478,94 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
         </header>
 
         <Tabs.Root defaultValue="controls" className="grid gap-6">
-          <Tabs.List className="flex flex-wrap gap-1 border-b border-neutral-300 dark:border-neutral-800">
+          <Tabs.List className="flex flex-wrap gap-1 border-b border-neutral-200 dark:border-neutral-800">
             <Tabs.Trigger value="controls" className={TAB_TRIGGER_CLS}>
               <span>Controls</span>
-              <span className={TW_PILL}>{snapshot.couplings.length}</span>
+              <span className="font-mono text-xs opacity-55">{grouped.groups.length + grouped.ungrouped.length}</span>
             </Tabs.Trigger>
             <Tabs.Trigger value="trajectories" className={TAB_TRIGGER_CLS}>
               <span>Trajectories</span>
-              <span className={TW_PILL}>{snapshot.trajectories.length}</span>
+              <span className="font-mono text-xs opacity-55">{snapshot.trajectories.length}</span>
             </Tabs.Trigger>
             <Tabs.Trigger value="devices" className={TAB_TRIGGER_CLS}>
               <span>Devices</span>
-              <span className={TW_PILL}>{snapshot.devices.length}</span>
+              <span className="font-mono text-xs opacity-55">{snapshot.devices.length}</span>
             </Tabs.Trigger>
             <Tabs.Trigger value="logs" className={TAB_TRIGGER_CLS}>
               <span>Logs</span>
-              <span className={TW_PILL}>{snapshot.logs.length}</span>
+              <span className="font-mono text-xs opacity-55">{snapshot.logs.length}</span>
             </Tabs.Trigger>
           </Tabs.List>
 
-          <Tabs.Content value="controls" className="grid gap-8">
-            <section className="grid gap-3">
-              <h2 className="text-sm font-semibold uppercase tracking-wider opacity-70 m-0">Couplings</h2>
-              {snapshot.couplings.length === 0
-                ? (
-                  <p className="text-sm opacity-65 m-0">
-                    No active couplings yet. Pick a suggested device control below or create a custom YAML machine.
-                  </p>
-                )
-                : (
-                  <div className={TW_GRID}>
-                    {snapshot.couplings.map((m) => {
-                      const devState = m.control ? snapshot.deviceStates[m.control.device] : undefined;
-                      return (
-                        <article key={m.id} className={TW_CARD}>
-                          <div className="flex justify-between items-center gap-2">
-                            <span className="font-semibold">{m.control?.label ?? m.id}</span>
-                            <span className={couplingPillClass(m)}>{formatCouplingBadge(m)}</span>
-                          </div>
-                          {m.description ? <p className="text-sm opacity-65 m-0">{m.description}</p> : null}
-                          <ControlWidget machine={m} deviceState={devState} busy={busy} act={act} />
-                          {m.sync?.error
-                            ? <FailurePanel machineId={m.id} error={m.sync.error} zigbeeUrl={initial.zigbeeUrl} act={act} />
+          <Tabs.Content value="controls" className="grid gap-6">
+            {grouped.groups.length === 0 && grouped.ungrouped.length === 0
+              ? (
+                <p className="text-sm opacity-65 m-0">
+                  No active controls yet. Add a suggested device control below or create a custom YAML machine.
+                </p>
+              )
+              : (
+                <div className={TW_GRID}>
+                  {grouped.groups.map((group) => (
+                    <DeviceControlCard
+                      key={group.device}
+                      group={group}
+                      deviceState={snapshot.deviceStates[group.device]}
+                      zigbeeUrl={buildZigbeeDeviceUrl(initial.zigbeeUrl, deviceIeeeByName.get(group.device), "exposes")}
+                      busy={busy}
+                      act={act}
+                    />
+                  ))}
+                  {grouped.ungrouped.map((m) => (
+                    <article key={m.id} className={TW_CARD}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-sm">{m.id}</span>
+                        <div className="flex items-center gap-1.5">
+                          {shouldShowSyncBadge(m)
+                            ? <span className={couplingPillClass(m)}>{formatCouplingBadge(m)}</span>
                             : null}
-                          <MachineInspector machine={m} inlineBoxes={false} busy={busy} act={act} />
-                        </article>
-                      );
-                    })}
-                  </div>
-                )}
-            </section>
+                          <MachineRowActions machine={m} busy={busy} act={act} />
+                        </div>
+                      </div>
+                      {m.description ? <p className="text-xs opacity-65 m-0">{m.description}</p> : null}
+                      {m.sync?.error
+                        ? <FailurePanel machineId={m.id} error={m.sync.error} zigbeeUrl={initial.zigbeeUrl} act={act} />
+                        : null}
+                    </article>
+                  ))}
+                </div>
+              )}
 
-            <section className="grid gap-3">
-              <h2 className="text-sm font-semibold uppercase tracking-wider opacity-70 m-0">Suggested couplings</h2>
-              {snapshot.suggestions.length === 0
-                ? <p className="text-sm opacity-65 m-0">All suggested device controls are already active.</p>
-                : (
-                  <div className={TW_GRID}>
-                    {snapshot.suggestions.map((s) => (
-                      <SuggestionCard key={s.id} suggestion={s} busy={busy} act={act} />
-                    ))}
-                  </div>
-                )}
-            </section>
+            {snapshot.suggestions.length > 0
+              ? (
+                <Collapsible.Root
+                  defaultOpen={snapshot.couplings.length === 0}
+                  className="pt-2 border-t border-neutral-200 dark:border-neutral-800 grid gap-3"
+                >
+                  <Collapsible.Trigger className="flex items-center gap-2 text-xs font-medium text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 cursor-pointer w-fit">
+                    <Collapsible.Indicator className="inline-block text-[10px] transition-transform data-[state=open]:rotate-90">
+                      ▸
+                    </Collapsible.Indicator>
+                    <span>Suggested couplings</span>
+                    <span className="font-mono opacity-70">({snapshot.suggestions.length})</span>
+                  </Collapsible.Trigger>
+                  <Collapsible.Content>
+                    <div className={TW_GRID}>
+                      {snapshot.suggestions.map((s) => (
+                        <SuggestionCard key={s.id} suggestion={s} busy={busy} act={act} />
+                      ))}
+                    </div>
+                  </Collapsible.Content>
+                </Collapsible.Root>
+              )
+              : null}
           </Tabs.Content>
 
           <Tabs.Content value="trajectories" className="grid gap-3">
             {snapshot.trajectories.length === 0
               ? (
                 <p className="text-sm opacity-65 m-0">
-                  No active trajectories yet. Create a YAML trajectory via "+ New machine" or <code className="font-mono">PUT /api/machines/trajectory/:id</code>.
+                  No active trajectories yet. Create one via "+ New machine" or <code className="font-mono">PUT /api/machines/trajectory/:id</code>.
                 </p>
               )
               : (
@@ -1175,8 +1573,8 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
                   {snapshot.trajectories.map((m) => (
                     <article key={m.id} className={TW_CARD}>
                       <div className="flex justify-between items-center gap-2">
-                        <span className="font-semibold">{m.id}</span>
-                        <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="font-semibold text-sm">{m.id}</span>
+                        <div className="flex items-center gap-2">
                           <span className={m.enabled === true ? TW_PILL_ON : TW_PILL}>{m.stateLabel}</span>
                           {m.enabled !== undefined
                             ? (
@@ -1189,22 +1587,21 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
                                     json: { type: details.checked ? "ui:enable" : "ui:disable" },
                                   })
                                 }
-                                className="inline-flex items-center gap-2 cursor-pointer data-[disabled]:opacity-50"
+                                aria-label={`Toggle ${m.id}`}
+                                className="inline-flex items-center cursor-pointer data-[disabled]:opacity-50"
                               >
                                 <Switch.Control className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-neutral-300 dark:border-neutral-700 bg-neutral-200 dark:bg-neutral-800 transition-colors data-[state=checked]:border-amber-600 dark:data-[state=checked]:border-amber-400 data-[state=checked]:bg-amber-500">
                                   <Switch.Thumb className="pointer-events-none block h-3.5 w-3.5 translate-x-0.5 rounded-full bg-white shadow-sm transition-transform data-[state=checked]:translate-x-4" />
                                 </Switch.Control>
-                                <Switch.Label className="text-xs opacity-80 select-none">
-                                  {m.enabled ? "Enabled" : "Disabled"}
-                                </Switch.Label>
                                 <Switch.HiddenInput />
                               </Switch.Root>
                             )
                             : null}
+                          <MachineRowActions machine={m} busy={busy} act={act} />
                         </div>
                       </div>
-                      {m.description ? <p className="text-sm opacity-65 m-0">{m.description}</p> : null}
-                      <MachineInspector machine={m} inlineBoxes={true} busy={busy} act={act} />
+                      {m.description ? <p className="text-xs opacity-65 m-0">{m.description}</p> : null}
+                      <StateBoxes parent={m.definition} activeValue={m.stateValue} />
                     </article>
                   ))}
                 </div>
@@ -1229,6 +1626,7 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
                         device={d}
                         otaLabel={summary.otaLabel}
                         scalarLine={summary.scalarLine}
+                        zigbeeDeviceUrl={buildZigbeeDeviceUrl(initial.zigbeeUrl, d.ieeeAddress, "info")}
                       />
                     );
                   })}
@@ -1238,13 +1636,13 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
 
           <Tabs.Content value="logs" className="grid gap-3">
             <div className="flex justify-between items-center gap-2">
-              <h2 className="text-sm font-semibold uppercase tracking-wider opacity-70 m-0">Event logs</h2>
-              <div className="flex items-center gap-2">
+              <span className="text-xs opacity-60">Recent runtime events</span>
+              <div className="flex items-center gap-1.5">
                 <button type="button" className={TW_BTN} onClick={() => void refreshLogs()}>
-                  Refresh logs
+                  Refresh
                 </button>
-                <a className={TW_BTN} href="/api/logs" target="_blank" rel="noreferrer">
-                  /api/logs
+                <a className={TW_BTN_GHOST} href="/api/logs" target="_blank" rel="noreferrer">
+                  JSON ↗
                 </a>
               </div>
             </div>
@@ -1254,7 +1652,7 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
           </Tabs.Content>
         </Tabs.Root>
 
-        <footer className="pt-3 border-t border-neutral-300 dark:border-neutral-800 text-xs opacity-65 flex flex-wrap justify-between gap-3">
+        <footer className="pt-3 border-t border-neutral-200 dark:border-neutral-800 text-xs opacity-50 flex flex-wrap justify-between gap-3">
           <span className="font-mono">{initial.hash.slice(0, 16)} · deno {initial.deno}</span>
           <span className="flex gap-3">
             <a className="underline" href="/api/machines">/api/machines</a>

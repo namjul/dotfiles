@@ -97,6 +97,7 @@ export interface ControlSpec {
 
 export interface DiscoveredDevice {
   readonly friendlyName: string;
+  readonly ieeeAddress?: string | undefined;
   readonly description: string;
   readonly vendor: string;
   readonly model: string;
@@ -445,6 +446,9 @@ const parseBridgeDevicesPayload = (payload: Uint8Array): Result<ReadonlyArray<Di
 
     devices.push({
       friendlyName: entry.friendly_name,
+      ...(typeof entry.ieee_address === "string" && entry.ieee_address.length > 0
+        ? { ieeeAddress: entry.ieee_address }
+        : {}),
       description: typeof definition?.description === "string" ? definition.description : entry.friendly_name,
       vendor: typeof definition?.vendor === "string" ? definition.vendor : "",
       model: typeof definition?.model === "string" ? definition.model : "",
