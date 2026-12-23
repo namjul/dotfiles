@@ -151,7 +151,7 @@ nmap_local_leader(',', '<Cmd>Pick buf_lines scope="current" preserve_order=true<
 nmap_leader('s', '<Cmd>TREPLSendLine<CR>', 'Send to terminal')
 
 -- g is for 'git'
-nmap_leader('gl', '<Cmd>Gclog<CR>', 'Open Git log')
+nmap_leader('gl', '<Cmd>Gclog -n 200<CR>', 'Open Git log')
 nmap_leader('gL', '<Cmd>Gclog -- %<CR>', 'Open Git log')
 nmap_leader('go', '<Cmd>lua MiniDiff.toggle_overlay()<CR>', 'Toggle Git diff hunk overlay')
 nmap_leader('ga', '<Cmd>Git diff --cached<CR>', 'Show Git diff of staged changes')
