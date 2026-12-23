@@ -59,6 +59,8 @@ const TW_PILL =
   "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs border border-neutral-300 dark:border-neutral-700";
 const TW_PILL_ON =
   "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs border border-amber-600 dark:border-amber-400 bg-amber-500/20 font-semibold";
+const TW_PILL_URGENT =
+  "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs border border-red-600 dark:border-red-400 bg-red-500/15 text-red-700 dark:text-red-300 font-semibold";
 const TW_BTN =
   "px-3 py-1.5 rounded-md border border-neutral-300 dark:border-neutral-700 text-sm cursor-pointer no-underline hover:bg-neutral-100 dark:hover:bg-neutral-800";
 const TW_BTN_PRIMARY =
@@ -135,6 +137,70 @@ const renderShell = (userEmail: string | undefined, content: Html): Html => html
 </main>
 `;
 
+const formatCategoryLabel = (name: string): string => {
+  switch (name) {
+    case "all":
+      return "All";
+    case "urgent":
+      return "Urgent";
+    case "action":
+      return "Action";
+    case "review":
+      return "Review";
+    case "unclassified":
+      return "Unclassified";
+    case "email_lists":
+      return "Email Lists";
+    case "potential_spam":
+      return "Potential Spam";
+    default:
+      return name.charAt(0).toUpperCase() + name.slice(1);
+  }
+};
+
+const renderTriagePills = (msg: MessageSummary): Html => html`
+  ${msg.urgency === "high" ? html`<span class="${TW_PILL_URGENT}">urgent</span>` : ""}
+  ${msg.urgency === "low" ? html`<span class="${TW_PILL_ON}">soon</span>` : ""}
+  ${msg.needsAction ? html`<span class="${TW_PILL_ON}">action</span>` : ""}
+  ${msg.needsReview ? html`<span class="${TW_PILL}">review</span>` : ""}
+  ${msg.category ? html`<span class="${TW_PILL}">${formatCategoryLabel(msg.category)}</span>` : ""}
+`;
+
+const renderClassificationDetails = (rawJson: string | undefined): Html => {
+  if (!rawJson) return html``;
+  const parsed = Evolu.trySync(() => JSON.parse(rawJson) as unknown, () => undefined);
+  if (!parsed.ok || !Evolu.isPlainObject(parsed.value)) return html``;
+  const model = typeof parsed.value["model"] === "string" ? parsed.value["model"] : "unknown";
+  const answers = Evolu.isPlainObject(parsed.value["answers"])
+    ? (parsed.value["answers"] as Readonly<Record<string, unknown>>)
+    : undefined;
+  if (!answers) return html``;
+
+  const rows = Object.entries(answers).map(([qKey, rawAns]) => {
+    if (!Evolu.isPlainObject(rawAns)) return html``;
+    const choice = typeof rawAns["choice"] === "string" ? rawAns["choice"] : "-";
+    const probs = Evolu.isPlainObject(rawAns["probabilities"])
+      ? Object.entries(rawAns["probabilities"] as Record<string, unknown>)
+        .filter((e): e is [string, number] => typeof e[1] === "number")
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3)
+        .map(([k, v]) => `${k} ${Math.round(v * 100)}%`)
+        .join(" · ")
+      : "";
+    return html`
+      <dt class="font-mono text-xs opacity-65">${qKey}</dt>
+      <dd class="m-0 font-mono text-xs"><strong>${choice}</strong>${probs ? html` <span class="opacity-65">(${probs})</span>` : ""}</dd>
+    `;
+  });
+
+  return html`
+    <details class="pt-3 border-t border-neutral-200 dark:border-neutral-800">
+      <summary class="cursor-pointer text-xs opacity-70">Classification (${model})</summary>
+      <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 mt-2 m-0">${rows}</dl>
+    </details>
+  `;
+};
+
 const renderTabs = (
   categories: ReadonlyArray<CategoryCount>,
   activeCategory: string,
@@ -142,11 +208,7 @@ const renderTabs = (
 ): Html => html`
   <nav class="flex gap-2 overflow-x-auto pb-1" aria-label="Categories">
     ${categories.map((cat) => {
-      const label = cat.name === "all"
-        ? "All"
-        : cat.name === "unclassified"
-        ? "Unclassified"
-        : cat.name;
+      const label = formatCategoryLabel(cat.name);
       const isActive = cat.name === activeCategory;
       const href = buildListHref({ q: query, cat: cat.name });
       return html`
@@ -206,7 +268,7 @@ const renderListView = (params: {
                   </div>
                   <div class="flex flex-wrap items-center gap-1.5 mt-0.5">
                     <span class="text-sm font-medium">${msg.subject}</span>
-                    ${msg.category ? html`<span class="${TW_PILL_ON}">${msg.category}</span>` : ""}
+                    ${renderTriagePills(msg)}
                     ${msg.attachmentCount > 0
                       ? html`<span class="${TW_PILL}">${msg.attachmentCount} att${msg.attachmentCount === 1 ? "" : "s"}</span>`
                       : ""}
@@ -270,11 +332,12 @@ const renderDetailView = (params: {
             : ""}
           <dt class="opacity-60 font-medium">Date</dt>
           <dd class="m-0 font-mono text-xs self-center">${formatDate(msg.dateMs)}</dd>
-          ${msg.category
-            ? html`<dt class="opacity-60 font-medium">Category</dt><dd class="m-0"><span class="${TW_PILL_ON}">${msg.category}</span></dd>`
+          ${msg.category || msg.urgency || msg.needsAction || msg.needsReview
+            ? html`<dt class="opacity-60 font-medium">Triage</dt><dd class="m-0 flex flex-wrap gap-1.5">${renderTriagePills(msg)}</dd>`
             : ""}
         </dl>
         ${renderAttachmentBar(msg.id, msg.attachments)}
+        ${renderClassificationDetails(msg.classificationJson)}
       </section>
 
       <section class="${TW_CARD}">

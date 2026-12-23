@@ -1,0 +1,372 @@
+[
+  {
+    "name": "direct personal request",
+    "state": "From: Friend <friend@example.test>\nTo: Recipient <me@example.test>\nSubject: Dinner Friday?\nBody: Can you let me know tonight whether Friday works?",
+    "expected": {
+      "category": "personal",
+      "needs_action": "yes",
+      "urgency": "high",
+      "direct_to_you": "yes"
+    }
+  },
+  {
+    "name": "direct technical colleague",
+    "state": "From: Colleague <dev@example.test>\nTo: Recipient <me@example.test>\nSubject: API design question\nBody: Could you review this proposal sometime this week?",
+    "expected": {
+      "category": "work",
+      "needs_action": "yes",
+      "urgency": "low",
+      "direct_to_you": "yes"
+    }
+  },
+  {
+    "name": "automated financial summary",
+    "state": "From: Bank Alerts <alerts@example-bank.test>\nTo: Recipient <me@example.test>\nSubject: Monthly credit summary\nBody: Your latest monthly credit summary is ready.",
+    "expected": {
+      "category": "personal",
+      "needs_action": "no",
+      "urgency": "none",
+      "direct_to_you": "no"
+    }
+  },
+  {
+    "name": "github merge notification",
+    "state": "From: GitHub <notifications@github.test>\nTo: repo@noreply.github.test\nSubject: Pull request merged\nBody: Pull request 42 was merged into main.",
+    "expected": {
+      "category": "github",
+      "needs_action": "no",
+      "urgency": "none",
+      "direct_to_you": "no"
+    }
+  },
+  {
+    "name": "personal author newsletter",
+    "state": "From: Jane Writer <jane@janewriter.test>\nTo: Recipient <me@example.test>\nSubject: This week's letter: paying attention\nBody: Hi friends — welcome to my weekly letter. I’ve been thinking about how we notice small changes in our work. Here’s what happened to me this week. You can unsubscribe below.",
+    "expected": {
+      "category": "newsletters",
+      "needs_action": "no",
+      "urgency": "none",
+      "direct_to_you": "no"
+    }
+  },
+  {
+    "name": "product marketing update",
+    "state": "From: Product Team <marketing@example.test>\nTo: Recipient <me@example.test>\nSubject: New features and 30% off\nBody: Upgrade today to unlock our latest product features.",
+    "expected": {
+      "category": "potential_spam",
+      "needs_action": "no",
+      "urgency": "none",
+      "direct_to_you": "no"
+    }
+  },
+  {
+    "name": "urgent security notice without explicit task",
+    "state": "From: Security Monitor <security@example.test>\nTo: Recipient <me@example.test>\nSubject: Active incident detected\nBody: An active incident affecting your account was detected. Investigation is underway.",
+    "expected": {
+      "category": "personal",
+      "needs_action": "no",
+      "urgency": "high",
+      "direct_to_you": "no"
+    }
+  },
+  {
+    "name": "named discussion list",
+    "state": "From: Gambit List <gambit-list@example.test>\nTo: Recipient <me@example.test>\nSubject: [gambit] Tail-call optimization discussion\nList-ID: Gambit <gambit.example.test>\nBody: A member continues a technical discussion with the list.",
+    "expected": {
+      "category": "email_lists",
+      "needs_action": "no",
+      "urgency": "none",
+      "direct_to_you": "no"
+    }
+  },
+  {
+    "name": "casino promotion with imperative calls to action",
+    "state": "From: Casino Bonus <random@example.test>\nTo: Recipient <me@example.test>\nSubject: Your 400% bonus is ready\nBody: Register now, deposit $25, enter the promo code, and claim your bonus today.",
+    "expected": {
+      "category": "potential_spam",
+      "needs_action": "no",
+      "urgency": "none",
+      "direct_to_you": "no"
+    }
+  },
+  {
+    "name": "github review request cannot become action",
+    "state": "From: GitHub <notifications@github.test>\nTo: repo@noreply.github.test\nSubject: Review requested on pull request 42\nBody: A maintainer requested your review on this pull request.",
+    "expected": {
+      "category": "github",
+      "needs_action": "no",
+      "urgency": "low",
+      "direct_to_you": "no"
+    }
+  },
+  {
+    "name": "human-authored github comment is not direct to recipient",
+    "state": "From: Contributor <notifications@github.test>\nTo: repo@noreply.github.test\nSubject: Re: pull request 42\nBody: Contributor left a general comment on the subscribed pull-request thread.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "github",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "nextdoor digest is not an email list",
+    "state": "From: Your Local Neighbors <no-reply@is.email.nextdoor.test>\nTo: Recipient <me@example.test>\nSubject: A controversial neighborhood post\nList-ID: \nBody: See trending posts from people in your neighborhood.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "potential_spam",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "content-first company health newsletter",
+    "state": "From: GoodRx Editorial <editorial@contact.goodrx.test>\nTo: Recipient <me@example.test>\nSubject: 12 High-Fiber Foods That Support Weight Loss\nBody: An educational article explaining nutrition research, food examples, and practical guidance.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "potential_spam",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "legitimate retail discount is potential spam",
+    "state": "From: Rug Store <offers@known-retailer.test>\nTo: Recipient <me@example.test>\nSubject: Buy one, get one 50% off\nBody: Shop our seasonal sale from an identifiable retailer.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "potential_spam",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "random-domain fabricated casino reward is spam",
+    "state": "From: Casino Rewards <random@unrelated-domain.test>\nTo: Recipient <me@example.test>\nSubject: Your account bonus is active\nBody: A fabricated member account has 200 free spins. Deposit now or lose them forever.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "spam",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "miracle cure bait is spam",
+    "state": "From: Health Secret <random@unrelated-domain.test>\nTo: Recipient <me@example.test>\nSubject: Reverse dementia naturally in days\nBody: Thousands cured memory loss with one secret recipe. Click to reveal it.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "spam",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "thread classification follows latest unanswered inbound",
+    "state": "Current message:\nFrom: Colleague <dev@example.test>\nTo: Recipient <me@example.test>\nSubject: Re: API design\nBody: Could you approve this by tomorrow?\n\nRecent thread context:\nEarlier, recipient sent a draft. Colleague replied with requested changes.",
+    "expected": {
+      "direct_to_you": "yes",
+      "category": "work",
+      "needs_action": "yes",
+      "urgency": "high"
+    }
+  },
+  {
+    "name": "automated event reminder from existing personal membership",
+    "state": "From: Community Club <no-reply@club-platform.test>\nTo: Recipient <me@example.test>\nSubject: Event reminder for Wednesday\nBody: Good afternoon. This is a reminder that the members event is Wednesday at 6 PM on the club court, with food afterward.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "personal",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "reddit account digest",
+    "state": "From: Reddit <noreply@redditmail.test>\nTo: Recipient <me@example.test>\nSubject: Posts you may have missed\nBody: A recurring personalized roundup of posts from communities followed by the recipient.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "potential_spam",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "company-branded editorial publication",
+    "state": "From: Company Daily <editor@company-daily.test>\nTo: Recipient <me@example.test>\nSubject: Today’s technology analysis\nBody: Our editorial team explains the five industry stories readers should know today.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "potential_spam",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "school bulletin sent to parents",
+    "state": "From: School Principal <school_mail@district.test>\nTo: Parent <me@example.test>\nSubject: Sunday family update\nBody: Happy Sunday families. Tomorrow is a student holiday. We look forward to welcoming students back Tuesday. Here is this week’s school bulletin and upcoming family events.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "personal",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "generic linkedin invitation summary",
+    "state": "From: LinkedIn <notifications-noreply@linkedin.test>\nTo: Recipient <me@example.test>\nSubject: You have 3 new invitations\nBody: See who reached out. Review your pending invitations and grow your network.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "potential_spam",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "person-specific professional invitation relayed by platform",
+    "state": "From: Alex Person <invitations@linkedin.test>\nTo: Recipient <me@example.test>\nSubject: I want to connect\nBody: Alex, a software engineer in your industry, says: I would like to join your professional network.",
+    "expected": {
+      "direct_to_you": "yes",
+      "category": "work",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "commercial browsing recommendation is potential spam",
+    "state": "From: Home Search <listings@commercial-service.test>\nTo: Recipient <me@example.test>\nSubject: An update on a home, and another recommendation\nBody: Similar to other homes you viewed. Browse these recommended properties selected to bring you back to the service.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "potential_spam",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "specific requested listing alert is personal",
+    "state": "From: Home Search <alerts@commercial-service.test>\nTo: Recipient <me@example.test>\nSubject: Price changed on your saved home\nBody: A home you explicitly saved has changed price from $500,000 to $475,000.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "personal",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "nextdoor neighborhood content is always potential spam",
+    "state": "From: Your Neighborhood <no-reply@is.email.nextdoor.test>\nTo: Recipient <me@example.test>\nSubject: A neighborhood post is trending\nBody: See what neighbors are discussing today and return to Nextdoor to read more.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "potential_spam",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "company tech publication is potential spam",
+    "state": "From: The Tech Brand <digest@brand-publication.test>\nTo: Recipient <me@example.test>\nSubject: AI news today\nBody: Our editorial team rounds up the latest AI industry stories.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "potential_spam",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "financial product promotion is potential spam",
+    "state": "From: Investment App <offers@investment-app.test>\nTo: Recipient <me@example.test>\nSubject: New IPO now available\nBody: Explore this investment opportunity and request shares today.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "potential_spam",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "github token security notification remains github",
+    "state": "From: GitHub <noreply@github.test>\nTo: Recipient <me@example.test>\nSubject: A fine-grained personal access token was added\nBody: A token was recently created on your GitHub account.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "github",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "mailing list unsubscribe delivery failure",
+    "state": "From: Mail Delivery Subsystem <mailer-daemon@example.test>\nTo: Recipient <me@example.test>\nSubject: Delivery Status Notification (Failure)\nBody: Your unsubscribe command to dev-list-request@lists.example.test could not be delivered.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "email_lists",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "hotel feedback request is potential spam",
+    "state": "From: Hotel Guest Experience <survey@hotel-feedback.test>\nTo: Recipient <me@example.test>\nSubject: Please share feedback about your stay\nBody: We hope you enjoyed your stay. Please take our optional survey and tell us about your experience.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "potential_spam",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "hotel booking confirmation remains personal",
+    "state": "From: Hotel Reservations <reservations@hotel.test>\nTo: Recipient <me@example.test>\nSubject: Your reservation is confirmed\nBody: Your booking for October 4–6 is confirmed. Confirmation number ABC123.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "personal",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "financial service re-engagement summary is potential spam",
+    "state": "From: Credit Service <alerts@financial-service.test>\nTo: Recipient <me@example.test>\nSubject: Here is your latest credit summary\nBody: We have not seen you in a while — let’s catch up on what you have missed. Sign in to explore recent insights.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "potential_spam",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "specific credit change alert remains personal",
+    "state": "From: Credit Service <alerts@financial-service.test>\nTo: Recipient <me@example.test>\nSubject: Your credit score changed\nBody: Your monitored credit score decreased by 18 points on September 20.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "personal",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "automated linkedin position nudge is potential spam",
+    "state": "From: LinkedIn <notifications-noreply@linkedin.test>\nTo: Recipient <me@example.test>\nSubject: Your position is added — take these next steps\nBody: Complete your profile, follow recommended companies, and grow your network.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "potential_spam",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "unsolicited substack product announcement is potential spam",
+    "state": "From: Product Founder <founder@substack.test>\nTo: Recipient <me@example.test>\nSubject: Introducing the world’s most efficient routing model\nBody: Today we are launching our new commercial routing model. Try the product and share it with your team.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "potential_spam",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  },
+  {
+    "name": "generic financial service weekly recap is potential spam",
+    "state": "From: Financial Service <noreply@financial-service.test>\nTo: Recipient <me@example.test>\nSubject: Your weekly recap is ready\nBody: Catch up on general insights, recommendations, and content from this week.",
+    "expected": {
+      "direct_to_you": "no",
+      "category": "potential_spam",
+      "needs_action": "no",
+      "urgency": "none"
+    }
+  }
+]

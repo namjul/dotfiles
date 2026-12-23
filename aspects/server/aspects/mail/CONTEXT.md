@@ -12,7 +12,9 @@ Hourly append-only Gmail IMAP backup into a local Maildir (`sync.ts`), local Mai
 
 **Schedule & indexing:** Systemd timer `mail.timer` triggers `mail.service` hourly (`RandomizedDelaySec=2m`, `Persistent=true`). `run.sh` acquires a non-blocking `flock` lock, runs `sync.ts` (bounded 10,000-UID windows, `1000` messages / `80 MB` cap per run, transient reconnect backoff), then runs `store.ts` so newly synced mail is searchable immediately.
 
-**Web UI (`mail-web.service`):** Hono + `@hono/oidc-auth` listening on `127.0.0.1:8095`, proxied by Caddy at `https://mail.homelab.xyz/` (bound to `DNS_SERVER_IP`, internal TLS). Authenticates against Pocket ID (`https://auth.homelab.xyz`), trusting Caddy's internal root CA via `DENO_CERT`. HTML email bodies render inside `<iframe sandbox="">` with strict CSP (`default-src 'none'; img-src data:; style-src 'unsafe-inline'`); attachments stream on demand from raw Maildir files.
+**Web UI (`mail-web.service`):** Hono + `@hono/oidc-auth` listening on `127.0.0.1:8095`, proxied by Caddy at `https://mail.homelab.xyz/` (bound to `DNS_SERVER_IP`, internal TLS). Authenticates against Pocket ID (`https://auth.homelab.xyz`), trusting Caddy's internal root CA via `DENO_CERT`. HTML email bodies render inside `<iframe sandbox="">` with strict CSP (`default-src 'none'; img-src data:; style-src 'unsafe-inline'`); attachments stream on demand from raw Maildir files. Triage tabs (`Urgent`, `Action`, `Review`) and per-message probability breakdowns surface results from `classify.ts`.
+
+**Classification (`classify.ts`):** Reads `classify.json` (adapted from `jlongster/classifications`) and calls OpenRouter's `/api/v1/systemone` endpoint (`typesafe/jev-1.16`) with hard Zero Data Retention enforcement (`provider: { zdr: true, data_collection: "deny" }`) and deterministic `0.70`/`0.15` confidence gating. Uses a host-local OpenRouter key at `/root/.config/mail/openrouter-key` (`0600`, covered by daily `restic` backups of `/root/.config`). Run manually via `mise run mail:eval -- --openrouter` (37 synthetic fixtures in `classify_eval.json`) and `mise run mail:classify -- --limit 100`.
 
 **Monitoring:** `$XDG_CONFIG_HOME/health/config/mail.yaml` defines both the `mail` external sync heartbeat (`2h` interval, pushed by `run.sh`) and the `mail-web` HTTPS probe (`https://mail.homelab.xyz/healthz`, `200`).
 
@@ -51,11 +53,21 @@ EOF
 systemctl restart mail-web.service
 ```
 
+## OpenRouter ZDR key (host-local)
+
+`classify.ts` enforces `provider: { zdr: true, data_collection: "deny" }` on all `openrouter.ai` requests (failing closed if ZDR is unavailable). Install the API key from your laptop's `fnox` store without writing it to disk locally:
+
+```sh
+fnox get OPENROUTER_API_KEY | ssh root@homelab 'umask 077 && cat > /root/.config/mail/openrouter-key'
+```
+
 ## Operations
 
 ```bash
 mise run mail:run            # trigger an immediate sync + index via systemd
 mise run mail:index          # run incremental SQLite indexing (--rebuild for full rebuild)
+mise run mail:eval           # run 37 synthetic fixtures in classify_eval.json (--openrouter, --model, --limit, --spec)
+mise run mail:classify       # classify up to 100 newest unclassified emails (--limit, --model, --reclassify, --dry-run)
 mise run mail:status         # show Maildir count, indexed count, disk usage, UID state, and recent logs
 mise run mail:list-folders   # list IMAP folders exposed by Gmail and verify selected mailbox
 mise run aspect:logs mail    # follow mail.service logs

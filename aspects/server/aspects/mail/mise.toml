@@ -5,6 +5,8 @@ MAIL_GMAIL_USER = "samuel.hobl@gmail.com"
 MAIL_GMAIL_MAILBOX = "[Gmail]/Alle Nachrichten"
 MAIL_MAX_MESSAGES_PER_SESSION = "1000"
 MAIL_MAX_BYTES_PER_SESSION = "80000000"
+MAIL_CLASSIFY_URL = "https://openrouter.ai/api/v1/systemone"
+MAIL_CLASSIFY_MODEL = "typesafe/jev-1.16"
 
 [bootstrap.directories."/root/.config/mail"]
 mode = "0700"
@@ -53,6 +55,11 @@ MAIL_DIR="{{ vars.XDG_DATA_HOME }}/mail/maildir"
 MAIL_STATE_DIR="{{ vars.XDG_DATA_HOME }}/mail/state"
 MAIL_INDEX_DB="{{ vars.XDG_DATA_HOME }}/mail/index/index.sqlite"
 MAIL_PASSWORD_FILE="/root/.config/mail/password"
+MAIL_CLASSIFY_URL="{{ vars.MAIL_CLASSIFY_URL }}"
+MAIL_CLASSIFY_MODEL="{{ vars.MAIL_CLASSIFY_MODEL }}"
+MAIL_CLASSIFY_API_KEY_FILE="/root/.config/mail/openrouter-key"
+MAIL_CLASSIFY_SPEC="/root/.config/mail/classify.json"
+MAIL_CLASSIFY_TESTS="/root/.config/mail/classify_eval.json"
 GATUS_URL="http://127.0.0.1:8085"
 GATUS_TOKEN_FILE="/root/.config/mail/gatus-token"
 OIDC_ISSUER="https://auth.{{ vars.DNS_DOMAIN }}"
@@ -79,6 +86,18 @@ mode = "0700"
 source = "store.ts"
 mode = "0700"
 notify = ["mail-web"]
+
+[bootstrap.files."/root/.config/mail/classify.ts"]
+source = "classify.ts"
+mode = "0700"
+
+[bootstrap.files."/root/.config/mail/classify.json"]
+source = "classify.json"
+mode = "0600"
+
+[bootstrap.files."/root/.config/mail/classify_eval.json"]
+source = "classify_eval.json"
+mode = "0600"
 
 [bootstrap.files."/root/.config/mail/web.ts"]
 source = "web.ts"

@@ -132,10 +132,14 @@ Deno.test("MailStore indexes, searches, reads HTML/attachments, classifies, and 
     Evolu.assertOk(missingAtt);
     Evolu.assert(missingAtt.value === undefined, "out-of-range attachment should be undefined");
 
-    // Classification writes update category counts and filtering without raw SQL.
+    // Classification writes update category/triage counts and filtering without raw SQL.
     const clsRes = store.setClassification(newest.id, {
-      category: "urgent",
-      classificationJson: '{"urgent":0.94}',
+      category: "personal",
+      directToYou: true,
+      needsAction: true,
+      urgency: "high",
+      needsReview: false,
+      classificationJson: '{"category":{"choice":"personal"}}',
       classifiedAt: 1700000000000,
     });
     Evolu.assertOk(clsRes);
@@ -146,15 +150,27 @@ Deno.test("MailStore indexes, searches, reads HTML/attachments, classifies, and 
     const catMap = new Map(catsRes.value!.map((c) => [c.name, c.count]));
     Evolu.assert(catMap.get("all") === 2, "all count should be 2");
     Evolu.assert(catMap.get("urgent") === 1, "urgent count should be 1");
+    Evolu.assert(catMap.get("action") === 1, "action count should be 1");
+    Evolu.assert(catMap.get("personal") === 1, "personal count should be 1");
     Evolu.assert(catMap.get("unclassified") === 1, "unclassified count should be 1");
 
     const urgentRes = reader.listMessages({ category: "urgent", page: 1, pageSize: 20 });
     Evolu.assertOk(urgentRes);
     Evolu.assert(urgentRes.value?.total === 1 && urgentRes.value.items[0]?.id === newest.id, "urgent filter mismatch");
+    Evolu.assert(urgentRes.value.items[0]?.urgency === "high", "urgency field mismatch");
+    Evolu.assert(urgentRes.value.items[0]?.needsAction === true, "needsAction field mismatch");
+
+    const candidatesRes = store.listCandidatesForClassification({ limit: 10 });
+    Evolu.assertOk(candidatesRes);
+    Evolu.assert(candidatesRes.value.length === 1, "only 1 unclassified candidate should remain");
+
+    const forClsRes = await store.getMessageForClassification(newest.id);
+    Evolu.assertOk(forClsRes);
+    Evolu.assert(forClsRes.value?.subject === "Receipt with PDF", "classification payload mismatch");
 
     const detailRes = reader.getMessage(newest.id);
     Evolu.assertOk(detailRes);
-    Evolu.assert(detailRes.value?.classificationJson === '{"urgent":0.94}', "classificationJson mismatch");
+    Evolu.assert(detailRes.value?.classificationJson === '{"category":{"choice":"personal"}}', "classificationJson mismatch");
 
     // Atomic rebuild succeeds and the pre-existing reader seamlessly sees the rebuilt DB.
     const rebuiltRes = await run(store.rebuildIndex({ quiet: true }));

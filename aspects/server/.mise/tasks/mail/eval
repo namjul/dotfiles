@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+#MISE description="Evaluate classify_eval.json against /v1/systemone on SERVER or locally via OpenRouter ZDR"
+#USAGE flag "--model <name>" help="Override decision model (e.g. typesafe/jev-1.16, typesafe/jev-1.14, tev1:0.8b)"
+#USAGE flag "--limit <n>" help="Evaluate only the first N fixtures"
+#USAGE flag "--openrouter" help="Run locally against OpenRouter /api/v1/systemone using OPENROUTER_API_KEY"
+#USAGE flag "--spec <path>" help="Override classify.json path (works both locally and on SERVER)"
+set -euo pipefail
+
+if [[ "${usage_openrouter:-false}" == "true" ]]; then
+  api_key="${OPENROUTER_API_KEY:-}"
+  if [[ -z "${api_key}" ]] && command -v fnox >/dev/null 2>&1; then
+    api_key="$(fnox get OPENROUTER_API_KEY 2>/dev/null || true)"
+  fi
+  if [[ -z "${api_key}" ]]; then
+    echo "mail:eval: OPENROUTER_API_KEY not set and could not be read from fnox" >&2
+    exit 1
+  fi
+
+  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  mail_dir="$(cd "${script_dir}/../../../aspects/mail" && pwd)"
+  spec_path="${usage_spec:-${mail_dir}/classify.json}"
+  model="${usage_model:-typesafe/jev-1.16}"
+
+  args=(
+    --eval
+    --url "https://openrouter.ai/api/v1/systemone"
+    --spec "${spec_path}"
+    --tests "${mail_dir}/classify_eval.json"
+    --model "${model}"
+  )
+  if [[ -n "${usage_limit:-}" ]]; then
+    args+=(--limit "${usage_limit}")
+  fi
+
+  MAIL_CLASSIFY_API_KEY="${api_key}" \
+    deno run \
+      --config="${mail_dir}/deno.json" \
+      --allow-net="openrouter.ai" \
+      --allow-env \
+      --allow-read="${mail_dir},${spec_path}" \
+      "${mail_dir}/classify.ts" "${args[@]}"
+  exit 0
+fi
+
+args=(--eval)
+if [[ -n "${usage_model:-}" ]]; then
+  args+=(--model "${usage_model}")
+fi
+if [[ -n "${usage_limit:-}" ]]; then
+  args+=(--limit "${usage_limit}")
+fi
+
+spec_b64=""
+if [[ -n "${usage_spec:-}" ]]; then
+  if [[ ! -f "${usage_spec}" ]]; then
+    echo "mail:eval: spec file not found: ${usage_spec}" >&2
+    exit 1
+  fi
+  spec_b64="$(base64 < "${usage_spec}" | tr -d '\n')"
+fi
+
+remote_args="$(printf '%q ' "${args[@]}")"
+ssh root@$SERVER "SPEC_B64=$(printf '%q' "${spec_b64}") bash -s -- ${remote_args}" <<'REMOTE'
+set -euo pipefail
+set -a
+[ -f /etc/environment ] && . /etc/environment
+. /root/.config/mail/env
+set +a
+
+allow_read="/root/.config/mail"
+extra_args=()
+if [[ -n "${SPEC_B64:-}" ]]; then
+  tmp_spec="$(mktemp /tmp/mail-eval-spec.XXXXXX.json)"
+  trap 'rm -f "${tmp_spec}"' EXIT
+  printf '%s' "${SPEC_B64}" | base64 -d > "${tmp_spec}"
+  allow_read="${allow_read},${tmp_spec}"
+  extra_args+=(--spec "${tmp_spec}")
+fi
+
+/root/.local/bin/mise exec deno -- deno run \
+  --config=/root/.config/mail/deno.json \
+  --allow-net="openrouter.ai,127.0.0.1:11434" \
+  --allow-env \
+  --allow-read="${allow_read}" \
+  /root/.config/mail/classify.ts "$@" "${extra_args[@]}"
+REMOTE

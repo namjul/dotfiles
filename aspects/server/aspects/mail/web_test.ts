@@ -89,7 +89,21 @@ Deno.test("mail-web renders list, search, category tabs, sandboxed HTML, and att
 
     const store = createMailStore({ maildirPath: maildir, dbPath });
     Evolu.assertOk(await run(store.indexNew({ quiet: true })));
-    Evolu.assertOk(store.setClassification(1, { category: "urgent" }));
+    Evolu.assertOk(
+      store.setClassification(1, {
+        category: "personal",
+        directToYou: true,
+        needsAction: true,
+        urgency: "high",
+        needsReview: false,
+        classificationJson: JSON.stringify({
+          model: "tev1:0.8b",
+          answers: {
+            category: { choice: "personal", probabilities: { personal: 0.92, work: 0.08 } },
+          },
+        }),
+      }),
+    );
 
     const app = createMailApp({ reader: store, disableAuthForTesting: true });
 
@@ -100,13 +114,13 @@ Deno.test("mail-web renders list, search, category tabs, sandboxed HTML, and att
       listHtml.includes("Urgent Invoice &lt;script&gt;alert(1)&lt;/script&gt;"),
       "subject must be HTML-escaped",
     );
-    Evolu.assert(listHtml.includes("urgent"), "category tab/pill should render");
+    Evolu.assert(listHtml.includes("Urgent") && listHtml.includes("Action"), "triage tabs should render");
 
     const searchRes = await app.request("/?q=99+EUR&cat=urgent");
     Evolu.assert(searchRes.status === 200, "search should return 200");
     Evolu.assert(
       (await searchRes.text()).includes("billing@acme.test"),
-      "search should match body in category",
+      "search should match body in urgent triage view",
     );
 
     const detailRes = await app.request("/m/1");
@@ -114,6 +128,7 @@ Deno.test("mail-web renders list, search, category tabs, sandboxed HTML, and att
     const detailHtml = await detailRes.text();
     Evolu.assert(detailHtml.includes('sandbox=""'), "HTML iframe must have empty sandbox attribute");
     Evolu.assert(detailHtml.includes("/m/1/attachments/0"), "detail should link attachment");
+    Evolu.assert(detailHtml.includes("Classification (tev1:0.8b)"), "detail should show classification breakdown");
 
     const htmlRes = await app.request("/m/1/html");
     Evolu.assert(htmlRes.status === 200, "html endpoint should return 200");
