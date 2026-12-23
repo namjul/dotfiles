@@ -140,3 +140,6 @@
 {{- if index .variables "vcsUserName" }}
   name = {{ index .variables "vcsUserName" }}
 {{- end }}
+
+[includeIf "gitdir:~/code/wienfluss/"]
+  path = wienfluss.inc

@@ -44,7 +44,8 @@
       "$HOME/.config/ripgrep",
       "$HOME/opt/nvim",
       "$HOME/.config/nvim",
-      "$HOME/.config/glab-cli"
+      "$HOME/.config/glab-cli",
+      "$HOME/.config/git"
     ],
     "read_file": [
       "$HOME/.config/mise/config.toml",

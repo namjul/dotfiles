@@ -36,3 +36,4 @@ scratch/
 /aspects/dotfiles/files/.local/bin/mount-shares
 /aspects/dotfiles/files/.agents/skills/paseo*
 /aspects/ssh/files/.ssh/config
+/aspects/dotfiles/files/.config/git/wienfluss.inc

@@ -10,6 +10,7 @@ TRY_PATH = "{{env.HOME}}/code/tries"
 
 [hooks]
 postinstall = '''
+[ -n "${IN_SANDBOX:-}" ] && exit 0
 mkdir -p ~/.config/fish/completions
 mise completion fish > ~/.config/fish/completions/mise.fish
 '''

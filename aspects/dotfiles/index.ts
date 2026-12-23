@@ -55,6 +55,7 @@ variables(({ identity }) => ({
     ".agents/skills",
     ".config/mise/config.toml",
     ".config/bat/config",
+    ".config/git/wienfluss.inc",
     ".gemini/config/skills.json",
     // symlinked directories
     ".xmonad",
@@ -163,6 +164,7 @@ if (import.meta.main) {
         ".bashrc",
         ".bash_profile",
         ".npmrc",
+        ".config/git/wienfluss.inc",
         ".config/fish/config.fish",
         ".config/fish/fish_plugins",
         ".config/fish/conf.d",
