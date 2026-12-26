@@ -58,6 +58,14 @@ template = true
 [bootstrap.files."/etc/gitconfig"]
 source = "host/etc/gitconfig"
 
+[bootstrap.directories."/etc/docker"]
+mode = "0755"
+
+[bootstrap.files."/etc/docker/daemon.json"]
+source = "host/etc/docker/daemon.json"
+mode = "0644"
+notify = ["docker"]
+
 [bootstrap.files."/root/.bashrc"]
 source = "bootstrap/root/.bashrc"
 template = true
@@ -108,6 +116,7 @@ fi
 [bootstrap.services.docker]
 state = "running"
 enabled = true
+on_change = "restart"
 
 [bootstrap.services.caddy]
 state = "running"
