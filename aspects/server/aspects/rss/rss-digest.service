@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily homelab RSS digest notification
+After=network-online.target rss-web.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=HOME=/root
+EnvironmentFile=-/etc/environment
+EnvironmentFile=/root/.config/rss/env
+ExecStart=/bin/bash -eu -o pipefail -c 'curl -fsS "http://127.0.0.1:8096/api/digest?since=24h&unread=1&maxVelocity=10&empty=204" | /root/.config/notify/send.sh --route digest --title "RSS Digest" --html --skip-empty --button "Open RSS=$${RSS_APP_URL}"'

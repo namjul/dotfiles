@@ -575,6 +575,7 @@ const main = async (): Promise<number> => {
   const title = parseFlagValue(args, "--title");
   const html = args.includes("--html");
   const silent = args.includes("--silent");
+  const skipEmpty = args.includes("--skip-empty");
   const dryRun = args.includes("--dry-run");
   const rawButtons = parseRepeatedFlagValues(args, "--button");
 
@@ -595,7 +596,7 @@ const main = async (): Promise<number> => {
     ? await readStdinText()
     : "";
 
-  if (!message.trim() && !title?.trim()) {
+  if (!skipEmpty && !message.trim() && !title?.trim()) {
     console.error("notify: provide --message <text>, --title <text>, or pipe message via stdin");
     return 1;
   }
@@ -614,6 +615,11 @@ const main = async (): Promise<number> => {
   if (!routeRes.ok) {
     console.error(`notify: ${routeRes.error.message}`);
     return 1;
+  }
+
+  if (skipEmpty && !message.trim()) {
+    console.log(`notify: empty message for route=${routeName}, skipping`);
+    return 0;
   }
 
   const input: NotificationInput = {

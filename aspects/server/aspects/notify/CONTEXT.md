@@ -6,7 +6,7 @@ Shared Telegram Bot API notification sender (`notify.ts` + `send.sh`) with named
 
 **Features:**
 - Named routes mapping to `{ "chatId": "...", "threadId": 123 }` (supporting private chats, private groups, channels, and Telegram forum topics).
-- Safe HTML escaping by default (or `--html` for pre-formatted Telegram HTML), optional `--title`, repeatable `--button "Label=https://..."` inline URL buttons, `--silent`, automatic 4096-character line-aware splitting, and transient `429`/`5xx` retry backoff.
+- Safe HTML escaping by default (or `--html` for pre-formatted Telegram HTML), optional `--title`, repeatable `--button "Label=https://..."` inline URL buttons, `--silent`, `--skip-empty` (no-op exit `0` when body is empty while still validating routes), automatic 4096-character line-aware splitting, and transient `429`/`5xx` retry backoff.
 - Token is held in `Evolu.Redacted` and scrubbed from any error output.
 
 ## Deploy & setup

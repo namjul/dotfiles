@@ -117,6 +117,10 @@ notify = ["mail-web"]
 source = "run.sh"
 mode = "0700"
 
+[bootstrap.files."/root/.config/mail/digest.ts"]
+source = "digest.ts"
+mode = "0700"
+
 [bootstrap.files."/etc/systemd/system/mail.service"]
 source = "mail.service"
 mode = "0644"
@@ -126,6 +130,16 @@ notify = ["mail.timer"]
 source = "mail.timer"
 mode = "0644"
 notify = ["mail.timer"]
+
+[bootstrap.files."/etc/systemd/system/mail-digest.service"]
+source = "mail-digest.service"
+mode = "0644"
+notify = ["mail-digest.timer"]
+
+[bootstrap.files."/etc/systemd/system/mail-digest.timer"]
+source = "mail-digest.timer"
+mode = "0644"
+notify = ["mail-digest.timer"]
 
 [bootstrap.files."/etc/systemd/system/mail-web.service"]
 source = "mail-web.service"
@@ -140,6 +154,11 @@ group = "homelab"
 mode = "0640"
 
 [bootstrap.services."mail.timer"]
+state = "running"
+enabled = true
+on_change = "restart"
+
+[bootstrap.services."mail-digest.timer"]
 state = "running"
 enabled = true
 on_change = "restart"

@@ -52,6 +52,16 @@ template = true
 mode = "0644"
 notify = ["rss-web"]
 
+[bootstrap.files."/etc/systemd/system/rss-digest.service"]
+source = "rss-digest.service"
+mode = "0644"
+notify = ["rss-digest.timer"]
+
+[bootstrap.files."/etc/systemd/system/rss-digest.timer"]
+source = "rss-digest.timer"
+mode = "0644"
+notify = ["rss-digest.timer"]
+
 [bootstrap.files."/root/.config/health/config/rss.yaml"]
 source = "health.yaml"
 template = true
@@ -59,6 +69,11 @@ group = "homelab"
 mode = "0640"
 
 [bootstrap.services."rss-web"]
+state = "running"
+enabled = true
+on_change = "restart"
+
+[bootstrap.services."rss-digest.timer"]
 state = "running"
 enabled = true
 on_change = "restart"

@@ -187,3 +187,55 @@ Deno.test("extractDiscoveredChats deduplicates by chatId and threadId", () => {
   Evolu.assert(chats[1]?.threadId === 5, "second topic mismatch");
   Evolu.assert(chats[2]?.chatId === "98765" && chats[2]?.threadId === undefined, "private chat mismatch");
 });
+
+Deno.test("CLI --skip-empty exits 0 on empty stdin even with --title and still validates routes", async () => {
+  const tmp = Deno.makeTempDirSync();
+  const routesPath = `${tmp}/routes.json`;
+  Deno.writeTextFileSync(routesPath, JSON.stringify({ digest: { chatId: "-100123", threadId: 3 } }));
+  const notifyUrl = new URL("./notify.ts", import.meta.url).pathname;
+  const configUrl = new URL("./deno.json", import.meta.url).pathname;
+
+  try {
+    const runCli = async (args: ReadonlyArray<string>): Promise<{ code: number; stdout: string; stderr: string }> => {
+      const cmd = new Deno.Command(Deno.execPath(), {
+        args: ["run", `--config=${configUrl}`, `--allow-read=${tmp}`, "--allow-env", notifyUrl, ...args],
+        stdin: "piped",
+        stdout: "piped",
+        stderr: "piped",
+      });
+      const child = cmd.spawn();
+      await child.stdin.close();
+      const out = await child.output();
+      return {
+        code: out.code,
+        stdout: new TextDecoder().decode(out.stdout),
+        stderr: new TextDecoder().decode(out.stderr),
+      };
+    };
+
+    const skipped = await runCli([
+      "--routes",
+      routesPath,
+      "--route",
+      "digest",
+      "--title",
+      "RSS Digest",
+      "--skip-empty",
+    ]);
+    Evolu.assert(skipped.code === 0, `expected exit 0, got ${skipped.code}: ${skipped.stderr}`);
+    Evolu.assert(skipped.stdout.includes("skipping"), `expected skip log, got: ${skipped.stdout}`);
+
+    const badRoute = await runCli([
+      "--routes",
+      routesPath,
+      "--route",
+      "missing",
+      "--title",
+      "RSS Digest",
+      "--skip-empty",
+    ]);
+    Evolu.assert(badRoute.code === 1, "unknown route must still fail closed with --skip-empty");
+  } finally {
+    Deno.removeSync(tmp, { recursive: true });
+  }
+});

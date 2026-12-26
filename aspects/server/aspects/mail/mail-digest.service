@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily homelab mail digest notification
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=HOME=/root
+EnvironmentFile=-/etc/environment
+EnvironmentFile=/root/.config/mail/env
+ExecStart=/bin/bash -eu -o pipefail -c '/root/.local/bin/mise exec deno -- deno run --config=/root/.config/mail/deno.json --allow-env --allow-read=/root/.config/mail,$${XDG_DATA_HOME}/mail/index /root/.config/mail/digest.ts | /root/.config/notify/send.sh --route digest --title "Mail Digest" --html --skip-empty --button "Open Mail=$${OIDC_AUTH_EXTERNAL_URL}/"'

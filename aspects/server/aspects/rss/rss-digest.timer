@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily homelab RSS digest timer
+
+[Timer]
+OnCalendar=*-*-* 07:40:00
+RandomizedDelaySec=2m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

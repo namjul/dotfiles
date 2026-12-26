@@ -27,6 +27,8 @@ curl -fsS "http://127.0.0.1:8096/api/digest?since=24h&format=telegram-html" \
       --button "Open RSS=https://rss.homelab.xyz/"
 ```
 
+**Daily digest (`rss-digest.timer`):** Fires at `07:40` (`Europe/Vienna`, `Persistent=true`) and pipes `GET http://127.0.0.1:8096/api/digest?since=24h&unread=1&maxVelocity=10&empty=204` into `/root/.config/notify/send.sh --route digest --title "RSS Digest" --html --skip-empty --button "Open RSS=${RSS_APP_URL}"`.
+
 ## Deploy & operate
 
 ```bash
