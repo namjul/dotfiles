@@ -10,6 +10,9 @@ services:
     environment:
       GATUS_CONFIG_PATH: /config
       SSL_CERT_DIR: /etc/ssl/certs:/etc/ssl/caddy
+      GATUS_TELEGRAM_TOKEN: "${GATUS_TELEGRAM_TOKEN:-}"
+      GATUS_TELEGRAM_CHAT_ID: "${GATUS_TELEGRAM_CHAT_ID:-}"
+      GATUS_TELEGRAM_TOPIC_ID: "${GATUS_TELEGRAM_TOPIC_ID:-}"
     group_add:
       - "${HOMELAB_GID:?}"
     volumes:

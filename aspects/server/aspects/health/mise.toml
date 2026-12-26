@@ -28,14 +28,16 @@ mode = "2770"
 
 [bootstrap.files."/root/.config/health/compose.env"]
 template = true
-group = "homelab"
-mode = "0640"
+mode = "0600"
 content = """
 XDG_CONFIG_HOME={{ vars.XDG_CONFIG_HOME }}
 XDG_DATA_HOME={{ vars.XDG_DATA_HOME }}
 HOMELAB_GID={{ exec(command='getent group homelab | cut -d: -f3') }}
 DNS_SERVER_IP={{ vars.DNS_SERVER_IP }}
 GATUS_VERSION={{ vars.GATUS_VERSION }}
+GATUS_TELEGRAM_TOKEN="{{ exec(command='f=/root/.config/notify/telegram-token; [ -s "$f" ] && tr -d "[:space:]" < "$f" || true') }}"
+GATUS_TELEGRAM_CHAT_ID="{{ exec(command='f=/root/.config/notify/routes.json; [ -s "$f" ] && jq -r "(.health // .default).chatId // empty" "$f" || true') }}"
+GATUS_TELEGRAM_TOPIC_ID="{{ exec(command='f=/root/.config/notify/routes.json; [ -s "$f" ] && jq -r "(.health // .default).threadId // empty" "$f" || true') }}"
 """
 
 [bootstrap.compose.health]

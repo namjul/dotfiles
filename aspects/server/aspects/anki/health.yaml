@@ -6,3 +6,5 @@ endpoints:
     conditions:
       - "[CONNECTED] == true"
       - "[STATUS] < 500"
+    alerts:
+      - type: telegram

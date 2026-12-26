@@ -5,6 +5,8 @@ endpoints:
     interval: 60s
     conditions:
       - "[STATUS] == 200"
+    alerts:
+      - type: telegram
 
   - name: smarthome-web
     group: homelab
@@ -12,6 +14,8 @@ endpoints:
     interval: 60s
     conditions:
       - "[STATUS] == 200"
+    alerts:
+      - type: telegram
 
   - name: mosquitto
     group: homelab
@@ -19,3 +23,5 @@ endpoints:
     interval: 60s
     conditions:
       - "[CONNECTED] == true"
+    alerts:
+      - type: telegram

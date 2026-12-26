@@ -9,3 +9,5 @@ endpoints:
     conditions:
       - "[DNS_RCODE] == NOERROR"
       - "[BODY] == {{ vars.DNS_SERVER_IP }}"
+    alerts:
+      - type: telegram

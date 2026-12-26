@@ -4,3 +4,7 @@ external-endpoints:
     token: "{{ exec(command='sh ' ~ config_root ~ '/gatus-token.sh') }}"
     heartbeat:
       interval: 27h
+    alerts:
+      - type: telegram
+        failure-threshold: 1
+        success-threshold: 1

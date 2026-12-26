@@ -5,6 +5,8 @@ endpoints:
     interval: 60s
     conditions:
       - "[STATUS] == 200"
+    alerts:
+      - type: telegram
 
 external-endpoints:
   - name: mail
@@ -12,3 +14,7 @@ external-endpoints:
     token: "{{ exec(command='sh ' ~ config_root ~ '/gatus-token.sh') }}"
     heartbeat:
       interval: 45m
+    alerts:
+      - type: telegram
+        failure-threshold: 1
+        success-threshold: 1

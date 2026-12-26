@@ -8,3 +8,14 @@ web:
 ui:
   title: Homelab Health
   header: Homelab
+
+alerting:
+  telegram:
+    token: "${GATUS_TELEGRAM_TOKEN}"
+    id: "${GATUS_TELEGRAM_CHAT_ID}"
+    topic-id: "${GATUS_TELEGRAM_TOPIC_ID}"
+    default-alert:
+      enabled: true
+      failure-threshold: 3
+      success-threshold: 2
+      send-on-resolved: true

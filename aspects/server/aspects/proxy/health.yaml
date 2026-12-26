@@ -5,3 +5,5 @@ endpoints:
     interval: 60s
     conditions:
       - "[STATUS] == 400"
+    alerts:
+      - type: telegram
