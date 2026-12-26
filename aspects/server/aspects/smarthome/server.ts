@@ -1198,6 +1198,14 @@ export const createEngine = (deps: EngineDeps) => {
     }
   };
 
+  const clearOnlyWhenOnForMachine = (machineKey: string): void => {
+    for (const k of Array.from(lastOnlyWhenOn.keys())) {
+      if (k.startsWith(`${machineKey}:`)) {
+        lastOnlyWhenOn.delete(k);
+      }
+    }
+  };
+
   const handleInboundMessage = (topic: string, payload: Uint8Array): void => {
     const known = Array.from(new Set([...discoveredDevices.map((d) => d.friendlyName), ...deviceStates.keys()]));
     const decoded = decodeZ2mMessage(topic, payload, known);
@@ -1449,11 +1457,7 @@ export const createEngine = (deps: EngineDeps) => {
   const activate = (entry: ManagedMachine): void => {
     const key = keyOf(entry.kind, entry.id);
     stopEntry(managed.get(key));
-    for (const k of Array.from(lastOnlyWhenOn.keys())) {
-      if (k.startsWith(`${key}:`)) {
-        lastOnlyWhenOn.delete(k);
-      }
-    }
+    clearOnlyWhenOnForMachine(key);
     managed.set(key, entry);
     entry.unsubscribe = startObservedActor(entry.actor, `${entry.kind}/${entry.id}`);
     if (entry.kind === "coupling") {
@@ -1565,6 +1569,7 @@ export const createEngine = (deps: EngineDeps) => {
         if (kind === "coupling" && event.type === "sync:dismiss") {
           reconciler.dismiss(id);
         } else {
+          clearOnlyWhenOnForMachine(keyOf(kind, id));
           sendToActor(entry.actor, event);
         }
         notify();

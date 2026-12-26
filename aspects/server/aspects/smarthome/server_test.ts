@@ -462,6 +462,14 @@ states:
       const temp21 = Number(broker.published[2]!.payload.color_temp);
       assert(temp21 > temp20 && temp21 < 454, `expected temp21 (${temp21}) > temp20 (${temp20})`);
 
+      // Disabling, manually changing the lamp, and re-enabling in the same minute must re-apply temp21
+      assert(engine.sendEvent("trajectory", "studio_light_floalt_evening", { type: "ui:disable" }).ok, "disables at 21:00");
+      broker.deliver("zigbee2mqtt/studio_light_floalt", { state: "ON", color_temp: 454 });
+      assert(engine.sendEvent("trajectory", "studio_light_floalt_evening", { type: "ui:enable" }).ok, "re-enables in same minute");
+      await new Promise((r) => setTimeout(r, 5));
+      assertEquals(broker.published.length, 4, "re-publishes same-minute temp after disable/enable");
+      assertEquals(broker.published[3]!.payload.color_temp, temp21, "restores time-dictated temp21 on re-enable");
+
       // At 22:00 reaches lowest/warmest 454 mired and transitions to night
       time.advance("1h");
       engine.tick();
