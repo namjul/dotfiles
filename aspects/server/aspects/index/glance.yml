@@ -62,6 +62,9 @@ pages:
                   - title: "renovate"
                     url: "https://renovate.homelab.xyz/"
                     same-tab: true
+                  - title: "rss"
+                    url: "https://rss.homelab.xyz/"
+                    same-tab: true
                   - title: "silverbullet"
                     url: "https://silverbullet.homelab.xyz/"
                     same-tab: true

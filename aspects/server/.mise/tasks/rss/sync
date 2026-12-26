@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Trigger an immediate RSS feed refresh on SERVER"
+set -euo pipefail
+
+ssh root@$SERVER 'curl -fsS -X POST http://127.0.0.1:8096/api/refresh | jq .summary'

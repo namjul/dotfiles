@@ -57,6 +57,7 @@ Deploy is bootstrap-only from the laptop via `mise run converge` (`mise bootstra
 | `mail` | Append-only Gmail backup, SQLite index, auto-classification, and read-only web UI (`mail.homelab.xyz`) | `aspects/mail/CONTEXT.md` |
 | `notify` | Shared Telegram Bot API sender and named chat/topic routing | `aspects/notify/CONTEXT.md` |
 | `renovate` | Daily local Renovate dependency dashboard | `aspects/renovate/CONTEXT.md` |
+| `rss` | Declarative RSS/Atom reader (`rss.homelab.xyz`) and `notify` digest snapshot API | `aspects/rss/CONTEXT.md` |
 | `ollama` | Local CPU-capped Ollama inference service | `aspects/ollama/CONTEXT.md` |
 | `index` | Aspect index (Glance) at `https://homelab.xyz` | `aspects/index/CONTEXT.md` |
 | `website` | Static sites / SSG builds (archived) | `archive/website/CONTEXT.md` |

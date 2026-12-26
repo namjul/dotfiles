@@ -1,0 +1,9 @@
+endpoints:
+  - name: rss-web
+    group: homelab
+    url: "https://rss.{{ vars.DNS_DOMAIN }}/healthz"
+    interval: 60s
+    conditions:
+      - "[STATUS] == 200"
+    alerts:
+      - type: telegram

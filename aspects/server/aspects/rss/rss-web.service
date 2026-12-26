@@ -1,0 +1,21 @@
+[Unit]
+Description=Homelab RSS reader web UI, sync loop, and digest API
+After=network-online.target caddy.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/.config/rss
+Environment=HOME=/root
+Environment=HOST=127.0.0.1
+Environment=PORT=8096
+EnvironmentFile=-/etc/environment
+EnvironmentFile=/root/.config/rss/env
+ExecStartPre=/root/.local/bin/mise exec deno -- deno cache --config=/root/.config/rss/deno.json /root/.config/rss/server.ts /root/.config/rss/client.tsx
+ExecStart=/root/.local/bin/mise exec deno -- deno run --config=/root/.config/rss/deno.json --allow-net --allow-env --allow-read=/root/.config/rss,{{ vars.XDG_CACHE_HOME }}/deno,{{ vars.XDG_DATA_HOME }}/rss --allow-write={{ vars.XDG_DATA_HOME }}/rss /root/.config/rss/server.ts
+NoNewPrivileges=yes
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

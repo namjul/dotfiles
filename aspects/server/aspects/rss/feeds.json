@@ -1,0 +1,338 @@
+[
+  {
+    "url": "https://blog.codinghorror.com/feed/",
+    "author": "Jeff Atwood",
+    "platform": "blog",
+    "topics": ["craft"]
+  },
+  {
+    "url": "https://mariozechner.at/feed.xml",
+    "author": "Mario Zechner",
+    "platform": "blog",
+    "topics": ["craft"]
+  },
+  {
+    "url": "https://lobste.rs/rss",
+    "author": "Lobsters",
+    "platform": "lobsters",
+    "topics": ["craft", "technosphere"]
+  },
+  {
+    "url": "https://lucumr.pocoo.org/feed.xml",
+    "author": "Armin Ronacher",
+    "platform": "blog",
+    "topics": ["craft"]
+  },
+  {
+    "url": "https://overreacted.io/rss.xml",
+    "author": "Dan Abramov",
+    "platform": "blog",
+    "topics": ["craft"]
+  },
+  {
+    "url": "https://www.joshwcomeau.com/rss.xml",
+    "author": "Josh Comeau",
+    "platform": "blog",
+    "topics": ["craft"]
+  },
+  {
+    "url": "https://mathiasbynens.be/notes.rss",
+    "author": "Mathias Bynens",
+    "platform": "blog",
+    "topics": ["craft"]
+  },
+  {
+    "url": "https://kentcdodds.com/blog/rss.xml",
+    "author": "Kent C. Dodds",
+    "platform": "blog",
+    "topics": ["craft"]
+  },
+  {
+    "url": "https://wincent.dev/blog.rss",
+    "author": "Greg Hurrell",
+    "platform": "blog",
+    "topics": ["craft"]
+  },
+  {
+    "url": "https://dayvster.com/rss.xml",
+    "author": "Dayvster",
+    "platform": "blog",
+    "topics": ["craft"]
+  },
+  {
+    "url": "https://michaelashcroft.com/notes/index.xml",
+    "author": "Michael Ashcroft",
+    "platform": "blog",
+    "topics": ["interiority"]
+  },
+  {
+    "url": "https://expandingawareness.org/blog/rss/",
+    "author": "Michael Ashcroft",
+    "platform": "blog",
+    "topics": ["interiority"]
+  },
+  {
+    "url": "https://simonwillison.net/atom/everything/",
+    "author": "Simon Willison",
+    "platform": "blog",
+    "topics": ["technosphere", "craft"]
+  },
+  {
+    "url": "https://meaningness.substack.com/feed",
+    "author": "David Chapman",
+    "platform": "substack",
+    "topics": ["ways-of-knowing"]
+  },
+  {
+    "url": "https://bonnittaroy.substack.com/feed",
+    "author": "Bonnitta Roy",
+    "platform": "substack",
+    "topics": ["process-metaphysics"]
+  },
+  {
+    "url": "https://davidbessis.substack.com/feed",
+    "author": "David Bessis",
+    "platform": "substack",
+    "topics": ["ways-of-knowing"]
+  },
+  {
+    "url": "https://riverkenna.substack.com/feed",
+    "author": "River Kenna",
+    "platform": "substack",
+    "topics": ["ways-of-knowing"]
+  },
+  {
+    "url": "https://morphenius.substack.com/feed",
+    "author": "Michael Smith",
+    "platform": "substack",
+    "topics": ["interiority"]
+  },
+  {
+    "url": "https://dev.37signals.com/feed/posts.xml",
+    "author": "37signals",
+    "platform": "blog",
+    "topics": ["technosphere", "craft"]
+  },
+  {
+    "url": "https://footnotes2plato.substack.com/feed",
+    "author": "Matthew Segall",
+    "platform": "substack",
+    "topics": ["process-metaphysics"]
+  },
+  {
+    "url": "https://tvachaw.substack.com/feed",
+    "author": "Vacha",
+    "platform": "substack",
+    "topics": ["soma", "ways-of-knowing"]
+  },
+  {
+    "url": "https://bricolage.io/rss.xml",
+    "author": "Kyle Mathews",
+    "platform": "blog",
+    "topics": ["technosphere"]
+  },
+  {
+    "url": "https://vaughntan.org/",
+    "author": "Vaughn Tan",
+    "platform": "blog",
+    "topics": ["technosphere", "craft", "ways-of-knowing"]
+  },
+  {
+    "url": "https://gsnv.substack.com/feed",
+    "author": "Bonnitta Roy",
+    "platform": "substack",
+    "topics": ["process-metaphysics", "technosphere"]
+  },
+  {
+    "url": "https://aicoding.leaflet.pub/rss",
+    "author": "Chad Fowler",
+    "platform": "blog",
+    "topics": ["craft", "technosphere"]
+  },
+  {
+    "url": "https://charitydotwtf.substack.com/feed",
+    "author": "Charity Majors",
+    "platform": "substack",
+    "topics": ["technosphere", "craft"]
+  },
+  {
+    "url": "https://www.computerenhance.com/feed",
+    "author": "Casey Muratori",
+    "platform": "substack",
+    "topics": ["craft"]
+  },
+  {
+    "url": "https://venkateshrao.com/blyg/feed.xml",
+    "author": "Venkatesh Rao's Blyg",
+    "platform": "blog",
+    "topics": ["ways-of-knowing"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCHnyfMqiRRG1u-2MsSQLbXA",
+    "author": "Veritasium",
+    "platform": "youtube",
+    "topics": ["cosmos"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCXPHFM88IlFn68OmLwtPmZA",
+    "author": "Greg Hurrell",
+    "platform": "youtube",
+    "topics": ["craft"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCInsOr-TZKJg-SQNc3ITjFA",
+    "author": "Seth Dellinger",
+    "platform": "youtube",
+    "topics": ["interiority"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCs7nPQIEba0T3tGOWWsZpJQ",
+    "author": "Like Stories of Old",
+    "platform": "youtube",
+    "topics": ["interiority", "process-metaphysics"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCtagZg14RFF2pWZcUSt28rA",
+    "author": "Matthew Segall",
+    "platform": "youtube",
+    "topics": ["process-metaphysics"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC6zHDj4D323xJkblnPTvY3Q",
+    "author": "O.G. Rose",
+    "platform": "youtube",
+    "topics": ["process-metaphysics"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCoajvyVAjKEib4wHlIxmG_A",
+    "author": "Mike Hellwig",
+    "platform": "youtube",
+    "topics": ["interiority"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCPCiBMarvDiTx-lknzt934g",
+    "author": "Ido Portal",
+    "platform": "youtube",
+    "topics": ["soma"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC1yNl2E66ZzKApQdRuTQ4tw",
+    "author": "Sabine Hossenfelder",
+    "platform": "youtube",
+    "topics": ["cosmos"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC_ruB7qtdk4KufASPRuWhZA",
+    "author": "GMB Fitness",
+    "platform": "youtube",
+    "topics": ["soma"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCuWsua1_gQ0inbBTqxmYuIQ",
+    "author": "Frank Yang",
+    "platform": "youtube",
+    "topics": ["soma", "interiority"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCORX3Cl7ByidjEgzSCgv9Yw",
+    "author": "Anastasi In Tech",
+    "platform": "youtube",
+    "topics": ["technosphere"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCpcvPcHJVOkO9Qp79BOagTg",
+    "author": "Brad Stanfield",
+    "platform": "youtube",
+    "topics": ["soma"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCPR4DV8qMQVs_YBa-CQZQBQ",
+    "author": "Jake Van Clief",
+    "platform": "youtube",
+    "topics": ["technosphere", "craft"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC2r6quRlj_KdT7QBPjB3GsA",
+    "author": "The Machian",
+    "platform": "youtube",
+    "topics": ["cosmos"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCz7Gx6wLCiPw3F-AmXUvH8w",
+    "author": "The Well",
+    "platform": "youtube",
+    "topics": ["cosmos", "process-metaphysics"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCDsQqlrzoc-K32DE-Wh-roA",
+    "author": "Johannes Niederhauser",
+    "platform": "youtube",
+    "topics": ["process-metaphysics"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC1FD7JbC1p6PvlL0NBIiDtQ",
+    "author": "Spencer Greenberg",
+    "platform": "youtube",
+    "topics": ["interiority", "ways-of-knowing"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCQgu_52prnkww28lCIgZEPA",
+    "author": "Jack Thompson",
+    "platform": "youtube",
+    "topics": ["soma"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UClN5MMZ-uzoWEN8ZhH-1NiQ",
+    "author": "Nil Teisner",
+    "platform": "youtube",
+    "topics": ["soma"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCpVvjcOjp6uTN9AsgIDGlcA",
+    "author": "Hak",
+    "platform": "youtube",
+    "topics": ["technosphere", "craft"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCKeq9IUfzw-QvDKP7N9K8rw",
+    "author": "Voicecraft",
+    "platform": "youtube",
+    "topics": ["process-metaphysics"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC27eC_usQzXTj9dK8JLDLwQ",
+    "author": "Science Petr",
+    "platform": "youtube",
+    "topics": ["cosmos"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC2AHH7osxgapbN-8hdjK20w",
+    "author": "Michael Eckert",
+    "platform": "youtube",
+    "topics": ["soma"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCU0DZhN-8KFLYO6beSaYljg",
+    "author": "Tom Merrick",
+    "platform": "youtube",
+    "topics": ["soma"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC2Zs9v2hL2qZZ7vsAENsg4w",
+    "author": "Justin Sung",
+    "platform": "youtube",
+    "topics": ["ways-of-knowing"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCWJOjGOpN8oSVr_OoJLzk9g",
+    "author": "Nate Hagens",
+    "platform": "youtube",
+    "topics": ["planetary"]
+  },
+  {
+    "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCocSoHuhqV07Vsju_mXm-yg",
+    "author": "Rich Blundell",
+    "platform": "youtube",
+    "topics": ["planetary"]
+  }
+]

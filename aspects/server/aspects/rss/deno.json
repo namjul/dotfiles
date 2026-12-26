@@ -1,0 +1,27 @@
+{
+  "unstable": ["bundle"],
+  "imports": {
+    "@ark-ui/react": "npm:@ark-ui/react@5.40.3",
+    "@evolu/common": "npm:@evolu/common@8.30.0",
+    "@tailwindcss/browser": "npm:@tailwindcss/browser@4.3.5",
+    "@types/react": "npm:@types/react@19.3.4",
+    "@types/react-dom": "npm:@types/react-dom@19.3.0",
+    "fast-xml-parser": "npm:fast-xml-parser@5.3.4",
+    "hono": "npm:hono@4.13.27",
+    "react": "npm:react@19.3.1",
+    "react-dom": "npm:react-dom@19.3.1",
+    "xstate": "npm:xstate@6.0.0-beta.13"
+  },
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "react",
+    "jsxImportSourceTypes": "@types/react",
+    "lib": ["deno.window", "deno.unstable", "dom", "dom.iterable"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitReturns": true
+  }
+}

@@ -19,6 +19,7 @@
 		{{ vars.DNS_SERVER_IP }} auth.{{ vars.DNS_DOMAIN }}
 		{{ vars.DNS_SERVER_IP }} mail.{{ vars.DNS_DOMAIN }}
 		{{ vars.DNS_SERVER_IP }} renovate.{{ vars.DNS_DOMAIN }}
+		{{ vars.DNS_SERVER_IP }} rss.{{ vars.DNS_DOMAIN }}
 		fallthrough
 	}
 

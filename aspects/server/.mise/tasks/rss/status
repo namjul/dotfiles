@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Show homelab RSS health status and recent rss-web logs"
+set -euo pipefail
+
+ssh root@$SERVER 'curl -fsS http://127.0.0.1:8096/healthz | jq . && echo && journalctl -u rss-web.service -n 20 --no-pager'
