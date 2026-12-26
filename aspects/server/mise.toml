@@ -38,6 +38,7 @@ user = "root"
 "apt:unattended-upgrades" = "latest"
 "apt:docker.io" = "latest"
 "apt:docker-compose" = "latest"
+"apt:nvme-cli" = "latest"
 
 [bootstrap.hooks.post-packages]
 run = '''
