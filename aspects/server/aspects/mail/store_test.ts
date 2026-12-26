@@ -164,6 +164,32 @@ Deno.test("MailStore indexes, searches, reads HTML/attachments, classifies, and 
     Evolu.assertOk(candidatesRes);
     Evolu.assert(candidatesRes.value.length === 1, "only 1 unclassified candidate should remain");
 
+    const dec18NoonMs = Date.parse("2026-12-18T12:00:00Z");
+    const recentCandidatesRes = store.listCandidatesForClassification({
+      limit: 10,
+      sinceMs: Date.parse("2026-12-18T00:00:00Z"),
+    });
+    Evolu.assertOk(recentCandidatesRes);
+    Evolu.assert(recentCandidatesRes.value.length === 1, "Dec 18 unclassified message should be within sinceMs");
+
+    const afterWindowCandidatesRes = store.listCandidatesForClassification({
+      limit: 10,
+      sinceMs: dec18NoonMs,
+    });
+    Evolu.assertOk(afterWindowCandidatesRes);
+    Evolu.assert(afterWindowCandidatesRes.value.length === 0, "older unclassified message must be excluded by sinceMs");
+
+    const reclassifyWindowRes = store.listCandidatesForClassification({
+      limit: 10,
+      reclassify: true,
+      sinceMs: dec18NoonMs,
+    });
+    Evolu.assertOk(reclassifyWindowRes);
+    Evolu.assert(
+      reclassifyWindowRes.value.length === 1 && reclassifyWindowRes.value[0] === newest.id,
+      "reclassify with sinceMs should return only messages inside the window",
+    );
+
     const forClsRes = await store.getMessageForClassification(newest.id);
     Evolu.assertOk(forClsRes);
     Evolu.assert(forClsRes.value?.subject === "Receipt with PDF", "classification payload mismatch");

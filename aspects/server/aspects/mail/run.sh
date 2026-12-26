@@ -92,3 +92,20 @@ MAIL_ERROR_FILE="${err_file}" /root/.local/bin/mise exec deno -- deno run \
   --allow-read="/root/.config/mail,${MAIL_DIR},${XDG_DATA_HOME}/mail/index,${err_file}" \
   --allow-write="${XDG_DATA_HOME}/mail/index,${err_file}" \
   /root/.config/mail/store.ts
+
+step="classify"
+if [[ -s "${MAIL_CLASSIFY_API_KEY_FILE:-}" ]]; then
+  if ! /root/.local/bin/mise exec deno -- deno run \
+    --config=/root/.config/mail/deno.json \
+    --allow-net="openrouter.ai,127.0.0.1:11434" \
+    --allow-env \
+    --allow-read="/root/.config/mail,${MAIL_DIR},${XDG_DATA_HOME}/mail/index,${MAIL_CLASSIFY_API_KEY_FILE}" \
+    --allow-write="${XDG_DATA_HOME}/mail/index" \
+    /root/.config/mail/classify.ts \
+    --since-days "${MAIL_CLASSIFY_WINDOW_DAYS:-90}" \
+    --limit "${MAIL_CLASSIFY_BATCH_LIMIT:-100}"; then
+    echo "mail: classify failed (non-fatal; backup and index succeeded; will retry next run)" >&2
+  fi
+else
+  echo "mail: skipping classify (missing ${MAIL_CLASSIFY_API_KEY_FILE:-MAIL_CLASSIFY_API_KEY_FILE})" >&2
+fi

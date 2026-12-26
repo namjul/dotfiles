@@ -113,6 +113,7 @@ export interface ClassifyBatchOptions {
   readonly spec: ClassificationSpec;
   readonly client: SystemOneClient;
   readonly limit: number;
+  readonly sinceMs?: number | undefined;
   readonly modelOverride?: string | undefined;
   readonly reclassify?: boolean | undefined;
   readonly dryRun?: boolean | undefined;
@@ -488,13 +489,31 @@ async () => {
   const idsRes = options.store.listCandidatesForClassification({
     limit: options.limit,
     reclassify: options.reclassify,
+    sinceMs: options.sinceMs,
   });
   if (!idsRes.ok) return idsRes;
 
   const ids = idsRes.value;
+  if (ids.length === 0) {
+    if (!quiet) {
+      const sinceTag = options.sinceMs !== undefined ? ` since=${new Date(options.sinceMs).toISOString().slice(0, 10)}` : "";
+      console.log(`mail-classify: no candidates (model=${model}${sinceTag})`);
+    }
+    return Evolu.ok({
+      model,
+      processed: 0,
+      byCategory: {},
+      urgentHigh: 0,
+      urgentLow: 0,
+      actionCount: 0,
+      reviewCount: 0,
+      avgMs: 0,
+    });
+  }
   if (!quiet) {
+    const sinceTag = options.sinceMs !== undefined ? ` since=${new Date(options.sinceMs).toISOString().slice(0, 10)}` : "";
     console.log(
-      `mail-classify: model=${model} candidates=${ids.length} dryRun=${dryRun} reclassify=${options.reclassify === true}`,
+      `mail-classify: model=${model} candidates=${ids.length}${sinceTag} dryRun=${dryRun} reclassify=${options.reclassify === true}`,
     );
   }
 
@@ -702,6 +721,17 @@ const main = async (): Promise<number> => {
     return 1;
   }
 
+  let sinceMs: number | undefined;
+  const sinceDaysRaw = parseFlagValue(args, "--since-days");
+  if (sinceDaysRaw !== undefined) {
+    const parsedSinceDays = parsePositiveInt(sinceDaysRaw);
+    if (!parsedSinceDays.ok) {
+      console.error(`mail-classify: invalid --since-days value: ${sinceDaysRaw}`);
+      return 1;
+    }
+    sinceMs = Date.now() - parsedSinceDays.value * 86_400_000;
+  }
+
   const maildirPath = env["MAIL_DIR"] ?? "/root/.local/share/mail/maildir";
   const dbPath = env["MAIL_INDEX_DB"] ?? "/root/.local/share/mail/index/index.sqlite";
   const store = createMailStore({ maildirPath, dbPath });
@@ -712,6 +742,7 @@ const main = async (): Promise<number> => {
       spec: specRes.value,
       client,
       limit: parsedLimit.value,
+      sinceMs,
       modelOverride,
       reclassify: args.includes("--reclassify"),
       dryRun: args.includes("--dry-run"),

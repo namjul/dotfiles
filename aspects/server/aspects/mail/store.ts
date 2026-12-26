@@ -159,6 +159,7 @@ export interface ClassificationMessage {
 export interface ListClassificationCandidatesOptions {
   readonly limit: number;
   readonly reclassify?: boolean | undefined;
+  readonly sinceMs?: number | undefined;
 }
 
 export interface MailReader {
@@ -1398,10 +1399,20 @@ export const createMailStore = (location: MailStoreLocation): MailStore => {
       using db = dbRes.value;
       return Evolu.trySync(
         () => {
-          const where = options.reclassify === true ? "" : "WHERE classified_at IS NULL";
+          const whereParts: Array<string> = [];
+          const params: Array<SQLInputValue> = [];
+          if (options.reclassify !== true) {
+            whereParts.push("classified_at IS NULL");
+          }
+          if (options.sinceMs !== undefined) {
+            whereParts.push("date_ms >= ?");
+            params.push(options.sinceMs);
+          }
+          const where = whereParts.length > 0 ? `WHERE ${whereParts.join(" AND ")}` : "";
+          params.push(limit);
           const rows = db.raw
             .prepare(`SELECT id FROM messages ${where} ORDER BY date_ms DESC, id DESC LIMIT ?`)
-            .all(limit) as unknown as ReadonlyArray<{ readonly id: number }>;
+            .all(...params) as unknown as ReadonlyArray<{ readonly id: number }>;
           return rows.map((r) => r.id);
         },
         (cause) => dbError("list_candidates", cause),

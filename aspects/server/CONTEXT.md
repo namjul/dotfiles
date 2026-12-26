@@ -15,6 +15,7 @@ Deploy is bootstrap-only from the laptop via `mise run converge` (`mise bootstra
 - **Day 0 (prepare):** Hardware, OS image flashing, and cloud-init (`config/user-data.yaml`).
 - **Day 1 (provision):** `mise run local:prepare`, `mise run converge`, `mise run tailscale:join` (plus per-aspect one-time setup in each aspect's `CONTEXT.md`).
 - **Day 2 (operate):** `mise run converge` (config/app deploys), `mise run os:upgrade` + `mise run reboot-if-required` (OS updates), `mise run health` (Gatus status), `mise run aspect:logs <aspect>`.
+- **Tailnet Lock:** Enabled on the tailnet. New devices must have their node key signed from a trusted signing device (`tailscale lock sign nodekey:<key>`). The homelab's one-time auth key must be pre-signed (`tailscale lock sign <auth-key>`) before `mise run tailscale:join`, or its node key signed after it appears locked out. Android devices can be signed but cannot act as signing devices.
 
 ## Host conventions
 
@@ -53,7 +54,7 @@ Deploy is bootstrap-only from the laptop via `mise run converge` (`mise bootstra
 | `smarthome` | Zigbee2MQTT, Mosquitto MQTT, studio light page | `aspects/smarthome/CONTEXT.md` |
 | `opencloud` | Personal file sync and sharing | `aspects/opencloud/CONTEXT.md` |
 | `pocketid` | OpenID Connect provider | `aspects/pocketid/CONTEXT.md` |
-| `mail` | Hourly append-only Gmail backup, SQLite index, and read-only web UI (`mail.homelab.xyz`) | `aspects/mail/CONTEXT.md` |
+| `mail` | Append-only Gmail backup, SQLite index, auto-classification, and read-only web UI (`mail.homelab.xyz`) | `aspects/mail/CONTEXT.md` |
 | `renovate` | Daily local Renovate dependency dashboard | `aspects/renovate/CONTEXT.md` |
 | `ollama` | Local CPU-capped Ollama inference service | `aspects/ollama/CONTEXT.md` |
 | `index` | Aspect index (Glance) at `https://homelab.xyz` | `aspects/index/CONTEXT.md` |

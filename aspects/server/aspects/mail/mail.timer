@@ -1,9 +1,9 @@
 [Unit]
-Description=Hourly homelab append-only Gmail sync
+Description=Periodic homelab append-only Gmail sync and classification
 
 [Timer]
-OnCalendar=hourly
-RandomizedDelaySec=2m
+OnCalendar=*:0/15
+RandomizedDelaySec=1m
 Persistent=true
 
 [Install]

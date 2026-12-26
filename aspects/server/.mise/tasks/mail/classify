@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 #MISE description="Classify recent emails on SERVER via /v1/systemone (OpenRouter ZDR or local Ollama) into index.sqlite"
 #USAGE flag "--limit <n>" default="100" help="Maximum number of emails to classify"
+#USAGE flag "--since-days <n>" help="Only consider emails from the last N days"
 #USAGE flag "--model <name>" help="Override decision model (e.g. typesafe/jev-1.16, typesafe/jev-1.14, tev1:0.8b)"
 #USAGE flag "--reclassify" help="Re-classify already classified newest emails instead of only unclassified"
 #USAGE flag "--dry-run" help="Print classifications without writing to index.sqlite"
 set -euo pipefail
 
 args=(--limit "${usage_limit:-100}")
+if [[ -n "${usage_since_days:-}" ]]; then
+  args+=(--since-days "${usage_since_days}")
+fi
 if [[ -n "${usage_model:-}" ]]; then
   args+=(--model "${usage_model}")
 fi

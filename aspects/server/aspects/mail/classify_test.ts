@@ -133,12 +133,30 @@ Deno.test("classify.json and classify_eval.json load cleanly and run through cla
         spec: specRes.value,
         client: fakeClient,
         limit: 10,
+        sinceMs: Date.parse("2026-12-19T00:00:00Z"),
         modelOverride: "tev1:0.8b",
         quiet: true,
       }),
     );
     Evolu.assertOk(batchRes);
-    Evolu.assert(batchRes.value.processed === 1 && batchRes.value.urgentHigh === 1, "batch stats mismatch");
+    Evolu.assert(
+      batchRes.value.processed === 0 && requests.length === 0,
+      "sinceMs cutoff must skip older emails without calling SystemOneClient",
+    );
+
+    const activeBatchRes = await run(
+      classifyBatch({
+        store,
+        spec: specRes.value,
+        client: fakeClient,
+        limit: 10,
+        sinceMs: Date.parse("2026-12-18T00:00:00Z"),
+        modelOverride: "tev1:0.8b",
+        quiet: true,
+      }),
+    );
+    Evolu.assertOk(activeBatchRes);
+    Evolu.assert(activeBatchRes.value.processed === 1 && activeBatchRes.value.urgentHigh === 1, "batch stats mismatch");
     Evolu.assert(requests[0]?.model === "tev1:0.8b", "model override should be sent to SystemOneClient");
 
     const detailRes = store.getMessage(1);
