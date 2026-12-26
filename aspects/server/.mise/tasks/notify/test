@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+#MISE description="Send a test Telegram notification via SERVER's notify aspect"
+#USAGE flag "--route <name>" default="default" help="Route name from /root/.config/notify/routes.json"
+#USAGE flag "--title <text>" default="Homelab test" help="Optional bold title header"
+#USAGE flag "--message <text>" default="Hello from homelab notify." help="Notification body"
+#USAGE flag "--button <spec>" help="Optional inline URL button (Label=https://...)"
+#USAGE flag "--html" help="Treat --message as pre-formatted Telegram HTML"
+#USAGE flag "--silent" help="Send silently without notification sound"
+#USAGE flag "--dry-run" help="Print Telegram API payload without sending"
+set -euo pipefail
+
+args=(
+  --route "${usage_route:-default}"
+  --title "${usage_title:-Homelab test}"
+  --message "${usage_message:-Hello from homelab notify.}"
+)
+if [[ -n "${usage_button:-}" ]]; then
+  args+=(--button "${usage_button}")
+fi
+if [[ -n "${usage_html:-}" ]]; then
+  args+=(--html)
+fi
+if [[ -n "${usage_silent:-}" ]]; then
+  args+=(--silent)
+fi
+if [[ -n "${usage_dry_run:-}" ]]; then
+  args+=(--dry-run)
+fi
+
+remote_args="$(printf '%q ' "${args[@]}")"
+ssh root@$SERVER "/root/.config/notify/send.sh ${remote_args}"

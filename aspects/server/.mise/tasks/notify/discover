@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Discover Telegram chat IDs and forum topic threadIds from recent bot updates on SERVER"
+set -euo pipefail
+
+ssh root@$SERVER '/root/.config/notify/send.sh --discover'

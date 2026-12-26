@@ -1,0 +1,27 @@
+# Loaded via aspects/server/.mise/conf.d/notify -> this folder (config_root).
+
+[bootstrap.directories."/root/.config/notify"]
+mode = "0700"
+
+[bootstrap.files."/root/.config/notify/env"]
+mode = "0600"
+content = """
+NOTIFY_TELEGRAM_TOKEN_FILE="/root/.config/notify/telegram-token"
+NOTIFY_ROUTES_FILE="/root/.config/notify/routes.json"
+"""
+
+[bootstrap.files."/root/.config/notify/deno.json"]
+source = "deno.json"
+mode = "0600"
+
+[bootstrap.files."/root/.config/notify/deno.lock"]
+source = "deno.lock"
+mode = "0600"
+
+[bootstrap.files."/root/.config/notify/notify.ts"]
+source = "notify.ts"
+mode = "0700"
+
+[bootstrap.files."/root/.config/notify/send.sh"]
+source = "send.sh"
+mode = "0700"

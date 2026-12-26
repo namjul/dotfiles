@@ -55,6 +55,7 @@ Deploy is bootstrap-only from the laptop via `mise run converge` (`mise bootstra
 | `opencloud` | Personal file sync and sharing | `aspects/opencloud/CONTEXT.md` |
 | `pocketid` | OpenID Connect provider | `aspects/pocketid/CONTEXT.md` |
 | `mail` | Append-only Gmail backup, SQLite index, auto-classification, and read-only web UI (`mail.homelab.xyz`) | `aspects/mail/CONTEXT.md` |
+| `notify` | Shared Telegram Bot API sender and named chat/topic routing | `aspects/notify/CONTEXT.md` |
 | `renovate` | Daily local Renovate dependency dashboard | `aspects/renovate/CONTEXT.md` |
 | `ollama` | Local CPU-capped Ollama inference service | `aspects/ollama/CONTEXT.md` |
 | `index` | Aspect index (Glance) at `https://homelab.xyz` | `aspects/index/CONTEXT.md` |
