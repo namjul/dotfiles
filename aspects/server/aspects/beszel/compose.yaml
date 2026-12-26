@@ -24,11 +24,16 @@ services:
 
   beszel-agent:
     container_name: beszel-agent
-    image: docker.io/henrygd/beszel-agent:${BESZEL_VERSION:?}
+    image: docker.io/henrygd/beszel-agent:${BESZEL_VERSION:?}-alpine
     network_mode: host
     depends_on:
       beszel:
         condition: service_healthy
+    devices:
+      - /dev/nvme0:/dev/nvme0
+    cap_add:
+      - SYS_RAWIO
+      - SYS_ADMIN
     environment:
       LISTEN: /beszel_socket/beszel.sock
       KEY: "${BESZEL_KEY:?}"
