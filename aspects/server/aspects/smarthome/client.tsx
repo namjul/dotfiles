@@ -65,15 +65,6 @@ export interface GroupedCouplings {
   readonly ungrouped: ReadonlyArray<MachineView>;
 }
 
-export interface StarterTemplate {
-  readonly key: string;
-  readonly label: string;
-  readonly tagline: string;
-  readonly kind: MachineKind;
-  readonly id: string;
-  readonly yaml: string;
-}
-
 export const streamMachine = setup({
   schemas: {
     events: {
@@ -198,15 +189,14 @@ export const createDialogMachine = setup({
   schemas: {
     context: types<{
       readonly kind: MachineKind;
-      readonly templateKey: string;
       readonly id: string;
       readonly yaml: string;
       readonly error: string;
     }>(),
     events: {
-      open: types<{ readonly starter: StarterTemplate }>(),
+      open: types<{ readonly kind?: MachineKind | undefined }>(),
       close: types<Record<never, never>>(),
-      pickStarter: types<{ readonly starter: StarterTemplate }>(),
+      setKind: types<{ readonly kind: MachineKind }>(),
       editId: types<{ readonly value: string }>(),
       editYaml: types<{ readonly value: string }>(),
       submit: types<Record<never, never>>(),
@@ -217,17 +207,16 @@ export const createDialogMachine = setup({
 }).createMachine({
   id: "createMachineDialog",
   initial: "closed",
-  context: { kind: "trajectory", templateKey: "", id: "", yaml: "", error: "" },
+  context: { kind: "coupling", id: "", yaml: "", error: "" },
   states: {
     closed: {
       on: {
         open: {
           target: "editing",
           context: ({ event }) => ({
-            kind: event.starter.kind,
-            templateKey: event.starter.key,
-            id: event.starter.id,
-            yaml: event.starter.yaml,
+            kind: event.kind ?? "coupling",
+            id: "",
+            yaml: "",
             error: "",
           }),
         },
@@ -236,15 +225,9 @@ export const createDialogMachine = setup({
     editing: {
       on: {
         close: { target: "closed", context: ({ context }) => ({ ...context, error: "" }) },
-        pickStarter: {
+        setKind: {
           target: "editing",
-          context: ({ event }) => ({
-            kind: event.starter.kind,
-            templateKey: event.starter.key,
-            id: event.starter.id,
-            yaml: event.starter.yaml,
-            error: "",
-          }),
+          context: ({ context, event }) => ({ ...context, kind: event.kind, error: "" }),
         },
         editId: {
           target: "editing",
@@ -275,268 +258,6 @@ export const createDialogMachine = setup({
     },
   },
 });
-
-const sanitizeMachineId = (raw: string): string => {
-  const cleaned = raw.toLowerCase().replace(/[^a-z0-9_-]+/g, "_").replace(/^[^a-z0-9]+/, "").replace(/_+/g, "_");
-  return (cleaned || "cozy_lamp").slice(0, 42);
-};
-
-export const buildStarterTemplates = (deviceName?: string): ReadonlyArray<StarterTemplate> => {
-  const device = deviceName && deviceName.trim().length > 0 ? deviceName.trim() : "cozy_lamp";
-  const prefix = sanitizeMachineId(device);
-  const sunsetId = `${prefix}_sunset_glow`;
-  const nightDimId = `${prefix}_night_dim`;
-  const toggleId = `${prefix}_quick_toggle`;
-  const cozySceneId = `${prefix}_cozy_scene`;
-
-  return [
-    {
-      key: "sunset_glow",
-      label: "Sunset warm ramp",
-      tagline: "Warm color temp smoothly from sunset to candlelit 22:00",
-      kind: "trajectory",
-      id: sunsetId,
-      yaml: `id: ${sunsetId}
-description: Warm ${device} from daylight at sunset to candlelit warmth by 22:00
-"@exprLang": cel
-meta:
-  kind: trajectory
-  device: ${device}
-initial: enabled
-states:
-  disabled:
-    on:
-      ui:enable:
-        target: enabled
-      ui:toggle:
-        target: enabled
-  enabled:
-    initial: deciding
-    on:
-      ui:disable:
-        target: disabled
-      ui:toggle:
-        target: disabled
-    states:
-      deciding:
-        always:
-          - guard:
-              "@expr": world.minute >= world.sunsetMinute && world.minute < 1320
-            target: ramping
-          - guard:
-              "@expr": world.minute >= 1320 || world.minute < 420
-            target: night
-          - target: day
-      day:
-        on:
-          world:tick:
-            - guard:
-                "@expr": event.minute >= event.sunsetMinute && event.minute < 1320
-              target: ramping
-            - guard:
-                "@expr": event.minute >= 1320
-              target: night
-      ramping:
-        entry:
-          - type: publish
-            params:
-              device: ${device}
-              onlyWhenOn: true
-              property: color_temp
-              value:
-                "@expr": ramp(250, 454, world.sunsetMinute, 1320)
-              transition: 60
-        on:
-          world:tick:
-            - guard:
-                "@expr": event.minute >= 1320
-              target: night
-            - actions:
-                - type: publish
-                  params:
-                    device: ${device}
-                    onlyWhenOn: true
-                    property: color_temp
-                    value:
-                      "@expr": ramp(250, 454, world.sunsetMinute, 1320)
-                    transition: 60
-          mqtt:${device}:
-            matches:
-              state: ON
-            actions:
-              - type: publish
-                params:
-                  device: ${device}
-                  onlyWhenOn: true
-                  property: color_temp
-                  value:
-                    "@expr": ramp(250, 454, world.sunsetMinute, 1320)
-                  transition: 60
-      night:
-        entry:
-          - type: publish
-            params:
-              device: ${device}
-              onlyWhenOn: true
-              payload:
-                color_temp: 454
-                transition: 60
-        on:
-          mqtt:${device}:
-            matches:
-              state: ON
-            actions:
-              - type: publish
-                params:
-                  device: ${device}
-                  onlyWhenOn: true
-                  payload:
-                    color_temp: 454
-                    transition: 60
-          world:tick:
-            guard:
-              "@expr": event.minute >= 420 && event.minute < event.sunsetMinute
-            target: day
-`,
-    },
-    {
-      key: "night_dim",
-      label: "Late-night dimmer",
-      tagline: "Ease brightness to 20% after 22:00 until sunrise",
-      kind: "trajectory",
-      id: nightDimId,
-      yaml: `id: ${nightDimId}
-description: Soften ${device} to a gentle 20% night glow from 22:00 to 07:00
-"@exprLang": cel
-meta:
-  kind: trajectory
-  device: ${device}
-initial: enabled
-states:
-  disabled:
-    on:
-      ui:enable:
-        target: enabled
-      ui:toggle:
-        target: enabled
-  enabled:
-    initial: deciding
-    on:
-      ui:disable:
-        target: disabled
-      ui:toggle:
-        target: disabled
-    states:
-      deciding:
-        always:
-          - guard:
-              "@expr": world.minute >= 1320 || world.minute < 420
-            target: night
-          - target: day
-      day:
-        on:
-          world:tick:
-            guard:
-              "@expr": event.minute >= 1320 || event.minute < 420
-            target: night
-      night:
-        entry:
-          - type: publish
-            params:
-              device: ${device}
-              onlyWhenOn: true
-              payload:
-                brightness: 50
-                transition: 15
-        on:
-          mqtt:${device}:
-            matches:
-              state: ON
-            actions:
-              - type: publish
-                params:
-                  device: ${device}
-                  onlyWhenOn: true
-                  payload:
-                    brightness: 50
-                    transition: 15
-          world:tick:
-            guard:
-              "@expr": event.minute >= 420 && event.minute < 1320
-            target: day
-`,
-    },
-    {
-      key: "quick_toggle",
-      label: "Quick toggle",
-      tagline: "Direct on/off switch for a light or plug",
-      kind: "coupling",
-      id: toggleId,
-      yaml: `id: ${toggleId}
-description: Quick power toggle for ${device}
-"@exprLang": cel
-meta:
-  kind: coupling
-  device: ${device}
-  control:
-    type: toggle
-    device: ${device}
-    property: state
-    event: ui:press
-    label: ${humanizeDeviceName(device)} quick toggle
-    stateful: true
-initial: ready
-states:
-  ready:
-    on:
-      ui:press:
-        actions:
-          - type: publish
-            params:
-              device: ${device}
-              property: state
-              value:
-                "@expr": '"value" in event ? event.value : "TOGGLE"'
-`,
-    },
-    {
-      key: "cozy_scene",
-      label: "Cozy scene",
-      tagline: "One-tap warm candlelit mood button",
-      kind: "coupling",
-      id: cozySceneId,
-      yaml: `id: ${cozySceneId}
-description: Set ${device} to a cozy warm evening glow in one tap
-meta:
-  kind: coupling
-  device: ${device}
-  control:
-    type: select
-    device: ${device}
-    property: scene
-    event: ui:apply
-    label: ${humanizeDeviceName(device)} cozy mood
-    values:
-      - cozy
-    stateful: false
-initial: ready
-states:
-  ready:
-    on:
-      ui:apply:
-        actions:
-          - type: publish
-            params:
-              device: ${device}
-              payload:
-                state: "ON"
-                brightness: 115
-                color_temp: 420
-                transition: 2
-`,
-    },
-  ];
-};
 
 export const applySnapshot = (
   current: LiveStateSnapshot,
@@ -1729,13 +1450,11 @@ const SuggestionCard = ({
 );
 
 const CreateMachineDialog = ({
-  starters,
   openSnapshot,
   sendDialog,
   busy,
   act,
 }: {
-  readonly starters: ReadonlyArray<StarterTemplate>;
   readonly openSnapshot: SnapshotFrom<typeof createDialogMachine>;
   readonly sendDialog: Actor<typeof createDialogMachine>["send"];
   readonly busy: boolean;
@@ -1743,8 +1462,7 @@ const CreateMachineDialog = ({
 }): JSX.Element => {
   const isOpen = openSnapshot.value !== "closed";
   const isSubmitting = openSnapshot.value === "submitting";
-  const { kind, templateKey, id, yaml, error } = openSnapshot.context;
-  const kindStarters = starters.filter((s) => s.kind === kind);
+  const { kind, id, yaml, error } = openSnapshot.context;
 
   const onSubmit = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
@@ -1769,7 +1487,7 @@ const CreateMachineDialog = ({
       open={isOpen}
       onOpenChange={(details) => {
         if (details.open) {
-          sendDialog({ type: "open", starter: starters[0]! });
+          sendDialog({ type: "open", kind: "coupling" });
         } else {
           sendDialog({ type: "close" });
         }
@@ -1785,7 +1503,7 @@ const CreateMachineDialog = ({
                   Create machine
                 </Dialog.Title>
                 <Dialog.Description className="text-xs opacity-70">
-                  Start from a ready-to-run template or customize the XState v6 YAML directly.
+                  Author an XState v6 machine in YAML.
                 </Dialog.Description>
               </div>
               <Dialog.CloseTrigger type="button" className={TW_BTN_GHOST}>✕</Dialog.CloseTrigger>
@@ -1797,13 +1515,12 @@ const CreateMachineDialog = ({
                   value={kind}
                   onValueChange={(details) => {
                     if (details.value === "coupling" || details.value === "trajectory") {
-                      const first = starters.find((s) => s.kind === details.value);
-                      if (first !== undefined) sendDialog({ type: "pickStarter", starter: first });
+                      sendDialog({ type: "setKind", kind: details.value });
                     }
                   }}
                   className="inline-flex rounded-lg border border-neutral-300 dark:border-neutral-700 bg-neutral-200/50 dark:bg-neutral-950/60 p-0.5 gap-0.5"
                 >
-                  {(["trajectory", "coupling"] as const).map((k) => (
+                  {(["coupling", "trajectory"] as const).map((k) => (
                     <SegmentGroup.Item
                       key={k}
                       value={k}
@@ -1815,20 +1532,6 @@ const CreateMachineDialog = ({
                     </SegmentGroup.Item>
                   ))}
                 </SegmentGroup.Root>
-
-                <div className="flex flex-wrap gap-1.5">
-                  {kindStarters.map((s) => (
-                    <button
-                      key={s.key}
-                      type="button"
-                      className={templateKey === s.key ? TW_BTN_SOLID : TW_BTN}
-                      title={s.tagline}
-                      onClick={() => sendDialog({ type: "pickStarter", starter: s })}
-                    >
-                      {s.label}
-                    </button>
-                  ))}
-                </div>
               </div>
 
               <Field.Root invalid={error.length > 0} required className="grid gap-1">
@@ -2007,12 +1710,6 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
     }
     return map;
   }, [snapshot.devices]);
-  const primaryLightName = useMemo(
-    () => snapshot.devices.find((d) => d.controls.length > 0)?.friendlyName ?? snapshot.devices[0]?.friendlyName,
-    [snapshot.devices],
-  );
-  const starters = useMemo(() => buildStarterTemplates(primaryLightName), [primaryLightName]);
-  const trajectoryStarters = useMemo(() => starters.filter((s) => s.kind === "trajectory"), [starters]);
   const headerDegraded = streamState === "reconnecting" || snapshot.brokerState === "disconnected";
   const logsText = useMemo(
     () => snapshot.logs.map((l) => `${l.ts} [${l.tag}] ${l.msg}`).join("\n") || "No events logged yet.",
@@ -2040,7 +1737,7 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
             <button
               type="button"
               className={TW_BTN}
-              onClick={() => sendCreate({ type: "open", starter: starters[0]! })}
+              onClick={() => sendCreate({ type: "open", kind: "coupling" })}
             >
               + New machine
             </button>
@@ -2073,15 +1770,15 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
                 <div className={TW_CARD}>
                   <p className="text-sm font-medium m-0">No active device controls yet</p>
                   <p className="text-xs opacity-65 m-0">
-                    Pick a discovered device control below, or start from a ready-to-run coupling template.
+                    Pick a discovered device control below, or create a custom coupling.
                   </p>
                   <div>
                     <button
                       type="button"
-                      className={TW_BTN_SOLID}
-                      onClick={() => sendCreate({ type: "open", starter: starters.find((s) => s.kind === "coupling") ?? starters[0]! })}
+                      className={TW_BTN}
+                      onClick={() => sendCreate({ type: "open", kind: "coupling" })}
                     >
-                      Try a starter coupling
+                      + New coupling
                     </button>
                   </div>
                 </div>
@@ -2147,24 +1844,18 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
             {snapshot.trajectories.length === 0
               ? (
                 <div className={TW_CARD}>
-                  <div className="grid gap-1">
-                    <span className="font-semibold text-sm">Ready-to-run rhythms for {humanizeDeviceName(primaryLightName ?? "cozy_lamp")}</span>
-                    <p className="text-xs opacity-65 m-0">
-                      Trajectories follow sunset and wall-clock time automatically whenever your light is on. Pick a starter to inspect and activate it.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {trajectoryStarters.map((s) => (
-                      <button
-                        key={s.key}
-                        type="button"
-                        className={TW_BTN}
-                        title={s.tagline}
-                        onClick={() => sendCreate({ type: "open", starter: s })}
-                      >
-                        + {s.label}
-                      </button>
-                    ))}
+                  <p className="text-sm font-medium m-0">No active trajectories yet</p>
+                  <p className="text-xs opacity-65 m-0">
+                    Trajectories are authored explicitly as XState v6 YAML.
+                  </p>
+                  <div>
+                    <button
+                      type="button"
+                      className={TW_BTN}
+                      onClick={() => sendCreate({ type: "open", kind: "trajectory" })}
+                    >
+                      + New trajectory
+                    </button>
                   </div>
                 </div>
               )
@@ -2261,7 +1952,6 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
       </main>
 
       <CreateMachineDialog
-        starters={starters}
         openSnapshot={createSnap}
         sendDialog={sendCreate}
         busy={busy}

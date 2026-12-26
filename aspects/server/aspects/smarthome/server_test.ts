@@ -2,7 +2,6 @@ import * as Evolu from "@evolu/common";
 import { createActor, machineFromJSON } from "xstate";
 import {
   applySnapshot,
-  buildStarterTemplates,
   buildZigbeeDeviceUrl,
   collectNewNotices,
   computeControlDisplay,
@@ -511,14 +510,6 @@ Deno.test("Engine codecs, Z2M discovery, coupling suggestions, 24h trajectory, r
       restarted.listSuggestions().some((s) => s.id === "studio_light_floalt_state"),
       "deleted coupling returns to suggestions",
     );
-
-    // Every built-in starter template compiles and activates cleanly through the real engine
-    const starters = buildStarterTemplates("studio_light_floalt");
-    assert(starters.length >= 4, "provides ready-to-use trajectory and coupling starters");
-    for (const starter of starters) {
-      const saved = await restarted.saveMachineYaml(starter.kind, starter.id, starter.yaml);
-      assert(saved.ok, `starter ${starter.key} compiles and saves cleanly`);
-    }
   } finally {
     await Deno.remove(dataDir, { recursive: true });
   }
@@ -889,16 +880,17 @@ Deno.test("Client controller enforces monotonic snapshots, control display, slid
   assertEquals(inspActor.getSnapshot().context.removeError, "", "close clears stale remove error");
   inspActor.stop();
 
-  // XState client createDialogMachine + delightful default starter fallback
-  const fallbackStarters = buildStarterTemplates(undefined);
-  assert(fallbackStarters[0]!.id.startsWith("cozy_lamp_"), "falls back to playful cozy_lamp default when no devices exist");
+  // XState client createDialogMachine: closed -> editing -> submitting -> closed
   const createActorInst = createActor(createDialogMachine).start();
   assertEquals(createActorInst.getSnapshot().value, "closed", "create dialog starts closed");
-  createActorInst.send({ type: "open", starter: fallbackStarters[0]! });
-  assertEquals(createActorInst.getSnapshot().value, "editing", "opens into editing with starter prefilled");
-  assertEquals(createActorInst.getSnapshot().context.id, fallbackStarters[0]!.id, "prefills starter id");
-  createActorInst.send({ type: "pickStarter", starter: fallbackStarters[2]! });
-  assertEquals(createActorInst.getSnapshot().context.kind, "coupling", "switches kind when picking coupling starter");
+  createActorInst.send({ type: "open", kind: "coupling" });
+  assertEquals(createActorInst.getSnapshot().value, "editing", "opens into editing");
+  assertEquals(createActorInst.getSnapshot().context.kind, "coupling", "opens with requested kind");
+  assertEquals(createActorInst.getSnapshot().context.id, "", "starts with empty id");
+  createActorInst.send({ type: "editId", value: "my_machine" });
+  createActorInst.send({ type: "setKind", kind: "trajectory" });
+  assertEquals(createActorInst.getSnapshot().context.kind, "trajectory", "switches kind");
+  assertEquals(createActorInst.getSnapshot().context.id, "my_machine", "preserves entered id across kind switch");
   createActorInst.send({ type: "submit" });
   assertEquals(createActorInst.getSnapshot().value, "submitting", "enters submitting");
   createActorInst.send({ type: "submit:fail", message: "bad yaml" });
@@ -907,6 +899,9 @@ Deno.test("Client controller enforces monotonic snapshots, control display, slid
   createActorInst.send({ type: "submit" });
   createActorInst.send({ type: "submit:ok" });
   assertEquals(createActorInst.getSnapshot().value, "closed", "closes cleanly on submit:ok");
+  createActorInst.send({ type: "open", kind: "trajectory" });
+  assertEquals(createActorInst.getSnapshot().context.kind, "trajectory", "opens blank trajectory dialog directly");
+  assertEquals(createActorInst.getSnapshot().context.id, "", "resets id on reopen");
   createActorInst.stop();
 
   // Enum control kind: <= 5 options use SegmentGroup, > 5 use Select
