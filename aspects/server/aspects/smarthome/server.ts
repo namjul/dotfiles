@@ -95,6 +95,11 @@ export interface ControlSpec {
   readonly presets?: ReadonlyArray<ControlPreset> | undefined;
 }
 
+export interface DeviceInputSpec {
+  readonly property: string;
+  readonly values?: ReadonlyArray<string> | undefined;
+}
+
 export interface DiscoveredDevice {
   readonly friendlyName: string;
   readonly ieeeAddress?: string | undefined;
@@ -103,7 +108,7 @@ export interface DiscoveredDevice {
   readonly model: string;
   readonly softwareBuildId?: string | undefined;
   readonly controls: ReadonlyArray<ControlSpec>;
-  readonly inputs: ReadonlyArray<string>;
+  readonly inputs: ReadonlyArray<DeviceInputSpec>;
 }
 
 export interface Suggestion {
@@ -371,10 +376,14 @@ const collectExposes = (
   device: string,
   exposes: ReadonlyArray<unknown>,
   outControls: ControlSpec[],
-  outInputs: string[],
+  outInputs: DeviceInputSpec[],
 ): void => {
   for (const entry of exposes) {
-    if (!isPlainObject(entry) || entry.category === "config" || entry.category === "diagnostic") {
+    if (!isPlainObject(entry) || entry.category === "config") {
+      continue;
+    }
+    // Zigbee2MQTT 2.x tags button/remote `action` exposes as diagnostic.
+    if (entry.category === "diagnostic" && entry.property !== "action") {
       continue;
     }
     if (Array.isArray(entry.features) && entry.type !== "composite") {
@@ -388,7 +397,13 @@ const collectExposes = (
     const access = typeof entry.access === "number" ? entry.access : 0;
     if ((access & 2) === 0) {
       if ((access & 1) !== 0) {
-        outInputs.push(entry.property);
+        const values = Array.isArray(entry.values)
+          ? entry.values.filter((v): v is string => typeof v === "string")
+          : [];
+        outInputs.push({
+          property: entry.property,
+          ...(values.length > 0 ? { values } : {}),
+        });
       }
       continue;
     }
@@ -441,7 +456,7 @@ const parseBridgeDevicesPayload = (payload: Uint8Array): Result<ReadonlyArray<Di
     const definition = isPlainObject(entry.definition) ? entry.definition : undefined;
     const exposes = definition && Array.isArray(definition.exposes) ? definition.exposes : [];
     const controls: ControlSpec[] = [];
-    const inputs: string[] = [];
+    const inputs: DeviceInputSpec[] = [];
     collectExposes(entry.friendly_name, exposes, controls, inputs);
 
     devices.push({

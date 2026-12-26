@@ -10,6 +10,7 @@ import { Slider } from "@ark-ui/react/slider";
 import { Switch } from "@ark-ui/react/switch";
 import { Tabs } from "@ark-ui/react/tabs";
 import { createToaster, Toast, Toaster } from "@ark-ui/react/toast";
+import { ToggleGroup } from "@ark-ui/react/toggle-group";
 import { type FormEvent, type JSX, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -293,6 +294,64 @@ export const humanizeDeviceName = (name: string): string =>
     .filter(Boolean)
     .map((part) => `${part[0]!.toUpperCase()}${part.slice(1)}`)
     .join(" ");
+
+const IGNORED_FILTER_TOKENS: ReadonlySet<string> = new Set(["to"]);
+const HEX_IEEE_RE = /^0x[0-9a-f]+$/;
+const DIGITS_ONLY_RE = /^\d+$/;
+
+export const tokenizeName = (value: string): ReadonlyArray<string> => {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of value.split(/[_\-\s]+/)) {
+    const token = raw.toLowerCase();
+    if (
+      token.length < 2 ||
+      IGNORED_FILTER_TOKENS.has(token) ||
+      HEX_IEEE_RE.test(token) ||
+      DIGITS_ONLY_RE.test(token) ||
+      seen.has(token)
+    ) {
+      continue;
+    }
+    seen.add(token);
+    out.push(token);
+  }
+  return out;
+};
+
+export const collectFilterTokens = (names: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const counts = new Map<string, number>();
+  for (const name of names) {
+    for (const token of tokenizeName(name)) {
+      counts.set(token, (counts.get(token) ?? 0) + 1);
+    }
+  }
+  return Array.from(counts.entries())
+    .sort(([a, ca], [b, cb]) => (cb !== ca ? cb - ca : a.localeCompare(b)))
+    .map(([token]) => token);
+};
+
+export const matchesTokenFilter = (
+  name: string,
+  description: string,
+  query: string,
+  selectedTokens: ReadonlyArray<string>,
+): boolean => {
+  if (selectedTokens.length > 0) {
+    const tokens = new Set(tokenizeName(name));
+    for (const req of selectedTokens) {
+      if (!tokens.has(req)) return false;
+    }
+  }
+  const trimmed = query.trim().toLowerCase();
+  if (trimmed.length > 0) {
+    const haystack = `${name} ${description}`.toLowerCase();
+    for (const term of trimmed.split(/\s+/)) {
+      if (!haystack.includes(term)) return false;
+    }
+  }
+  return true;
+};
 
 export const formatControlShortLabel = (control: ControlSpec): string => {
   const deviceTitle = humanizeDeviceName(control.device);
@@ -1610,12 +1669,98 @@ const DeviceCard = ({
       : null}
     <div className="flex flex-wrap items-center gap-1.5">
       {device.controls.map((c) => <span key={c.property} className={TW_PILL}>{c.property}</span>)}
-      {device.inputs.map((inp) => <span key={inp} className={TW_PILL}>in: {inp}</span>)}
+      {device.inputs.map((inp) => <span key={inp.property} className={TW_PILL}>in: {inp.property}</span>)}
       {otaLabel ? <span className={TW_PILL_ON}>{otaLabel}</span> : null}
     </div>
+    {device.inputs.some((inp) => inp.values !== undefined && inp.values.length > 0)
+      ? (
+        <div className="grid gap-1">
+          {device.inputs.filter((inp) => inp.values !== undefined && inp.values.length > 0).map((inp) => (
+            <div key={inp.property} className="flex flex-wrap items-center gap-1 font-mono text-[11px] opacity-75">
+              <span className="opacity-65">{inp.property}:</span>
+              {inp.values!.map((v) => (
+                <span key={v} className="px-1.5 py-0.5 rounded bg-neutral-200/70 dark:bg-neutral-800">{v}</span>
+              ))}
+            </div>
+          ))}
+        </div>
+      )
+      : null}
     <p className="font-mono text-xs opacity-65 m-0">{scalarLine}</p>
   </article>
 );
+
+const TokenFilterBar = ({
+  tokens,
+  query,
+  selectedTokens,
+  shownCount,
+  totalCount,
+  onQueryChange,
+  onSelectedTokensChange,
+  onClear,
+}: {
+  readonly tokens: ReadonlyArray<string>;
+  readonly query: string;
+  readonly selectedTokens: ReadonlyArray<string>;
+  readonly shownCount: number;
+  readonly totalCount: number;
+  readonly onQueryChange: (value: string) => void;
+  readonly onSelectedTokensChange: (values: ReadonlyArray<string>) => void;
+  readonly onClear: () => void;
+}): JSX.Element | null => {
+  const active = query.trim().length > 0 || selectedTokens.length > 0;
+  if (totalCount === 0 && !active) return null;
+
+  const visibleTokens = Array.from(new Set([...tokens, ...selectedTokens]));
+
+  return (
+    <div className="grid gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Field.Root className="flex-1 min-w-48">
+          <Field.Label className="sr-only">Filter by name or token</Field.Label>
+          <Field.Input
+            type="search"
+            placeholder="Filter by room, role, or qualifier..."
+            className="w-full px-2.5 py-1.5 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white/60 dark:bg-neutral-950/60 text-xs font-mono focus:outline-none focus:border-neutral-500 dark:focus:border-neutral-400"
+            value={query}
+            onChange={(e) => onQueryChange(e.target.value)}
+          />
+        </Field.Root>
+        {active
+          ? (
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-xs opacity-60">{shownCount}/{totalCount}</span>
+              <button type="button" className={TW_BTN_GHOST} onClick={onClear}>
+                Clear
+              </button>
+            </div>
+          )
+          : null}
+      </div>
+      {visibleTokens.length > 0
+        ? (
+          <ToggleGroup.Root
+            multiple
+            value={[...selectedTokens]}
+            onValueChange={(details) => onSelectedTokensChange(details.value)}
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            {visibleTokens.map((token) => (
+              <ToggleGroup.Item
+                key={token}
+                value={token}
+                className="inline-flex items-center min-h-8 sm:min-h-0 px-2.5 py-1 sm:py-0.5 rounded-full text-[11px] font-mono leading-none cursor-pointer border border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 hover:border-neutral-400 dark:hover:border-neutral-500 data-[state=on]:border-neutral-900 dark:data-[state=on]:border-neutral-200 data-[state=on]:bg-neutral-900 dark:data-[state=on]:bg-neutral-100 data-[state=on]:text-white dark:data-[state=on]:text-neutral-950 transition-colors"
+              >
+                {token}
+              </ToggleGroup.Item>
+            ))}
+          </ToggleGroup.Root>
+        )
+        : null}
+    </div>
+  );
+};
 
 // ============================================================================
 // 5. Root Application & Browser Mount
@@ -1629,9 +1774,15 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
   const [streamSnap, sendStream] = useMachineActor(() => createActor(streamMachine));
   const [createSnap, sendCreate] = useMachineActor(() => createActor(createDialogMachine));
   const [inFlight, setInFlight] = useState(0);
+  const [filterQuery, setFilterQuery] = useState("");
+  const [selectedTokens, setSelectedTokens] = useState<ReadonlyArray<string>>([]);
   const prevSnapshotRef = useRef<LiveStateSnapshot>(initial.snapshot);
   const streamState = streamSnap.value as StreamState;
   const busy = inFlight > 0;
+  const clearFilter = useCallback((): void => {
+    setFilterQuery("");
+    setSelectedTokens([]);
+  }, []);
 
   useEffect(() => {
     const es = new EventSource("/api/events");
@@ -1703,6 +1854,67 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
   };
 
   const grouped = useMemo(() => groupCouplingsByDevice(snapshot.couplings), [snapshot.couplings]);
+  const controlTokens = useMemo(
+    () =>
+      collectFilterTokens([
+        ...grouped.groups.map((g) => g.device),
+        ...grouped.ungrouped.map((m) => m.id),
+        ...snapshot.suggestions.map((s) => s.device),
+      ]),
+    [grouped, snapshot.suggestions],
+  );
+  const trajectoryTokens = useMemo(
+    () => collectFilterTokens(snapshot.trajectories.map((m) => m.id)),
+    [snapshot.trajectories],
+  );
+  const deviceTokens = useMemo(
+    () => collectFilterTokens(snapshot.devices.map((d) => d.friendlyName)),
+    [snapshot.devices],
+  );
+  const filteredGroups = useMemo(
+    () =>
+      grouped.groups.filter((g) => {
+        const desc = [
+          g.title,
+          g.power?.description,
+          ...g.primary.map((m) => m.description),
+          ...g.secondary.map((m) => m.description),
+        ]
+          .filter(Boolean)
+          .join(" ");
+        return matchesTokenFilter(g.device, desc, filterQuery, selectedTokens);
+      }),
+    [grouped.groups, filterQuery, selectedTokens],
+  );
+  const filteredUngrouped = useMemo(
+    () =>
+      grouped.ungrouped.filter((m) => matchesTokenFilter(m.id, m.description, filterQuery, selectedTokens)),
+    [grouped.ungrouped, filterQuery, selectedTokens],
+  );
+  const filteredSuggestions = useMemo(
+    () =>
+      snapshot.suggestions.filter((s) =>
+        matchesTokenFilter(s.device, `${s.id} ${s.label} ${s.description}`, filterQuery, selectedTokens),
+      ),
+    [snapshot.suggestions, filterQuery, selectedTokens],
+  );
+  const filteredTrajectories = useMemo(
+    () =>
+      snapshot.trajectories.filter((m) => matchesTokenFilter(m.id, m.description, filterQuery, selectedTokens)),
+    [snapshot.trajectories, filterQuery, selectedTokens],
+  );
+  const filteredDevices = useMemo(
+    () =>
+      snapshot.devices.filter((d) =>
+        matchesTokenFilter(
+          d.friendlyName,
+          `${d.description} ${d.vendor} ${d.model} ${d.ieeeAddress ?? ""}`,
+          filterQuery,
+          selectedTokens,
+        ),
+      ),
+    [snapshot.devices, filterQuery, selectedTokens],
+  );
   const deviceIeeeByName = useMemo(() => {
     const map = new Map<string, string>();
     for (const d of snapshot.devices) {
@@ -1765,6 +1977,16 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
           </Tabs.List>
 
           <Tabs.Content value="controls" className="grid gap-6">
+            <TokenFilterBar
+              tokens={controlTokens}
+              query={filterQuery}
+              selectedTokens={selectedTokens}
+              shownCount={filteredGroups.length + filteredUngrouped.length}
+              totalCount={grouped.groups.length + grouped.ungrouped.length}
+              onQueryChange={setFilterQuery}
+              onSelectedTokensChange={setSelectedTokens}
+              onClear={clearFilter}
+            />
             {grouped.groups.length === 0 && grouped.ungrouped.length === 0
               ? (
                 <div className={TW_CARD}>
@@ -1783,9 +2005,20 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
                   </div>
                 </div>
               )
+              : filteredGroups.length === 0 && filteredUngrouped.length === 0
+              ? (
+                <div className={TW_CARD}>
+                  <p className="text-sm font-medium m-0">No matching controls</p>
+                  <div>
+                    <button type="button" className={TW_BTN} onClick={clearFilter}>
+                      Clear filter
+                    </button>
+                  </div>
+                </div>
+              )
               : (
                 <div className={TW_GRID}>
-                  {grouped.groups.map((group) => (
+                  {filteredGroups.map((group) => (
                     <DeviceControlCard
                       key={group.device}
                       group={group}
@@ -1795,7 +2028,7 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
                       act={act}
                     />
                   ))}
-                  {grouped.ungrouped.map((m) => (
+                  {filteredUngrouped.map((m) => (
                     <article key={m.id} className={TW_CARD}>
                       <div className="flex items-center justify-between gap-2 h-6">
                         <span className="font-semibold text-sm truncate">{m.id}</span>
@@ -1815,7 +2048,7 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
                 </div>
               )}
 
-            {snapshot.suggestions.length > 0
+            {filteredSuggestions.length > 0
               ? (
                 <Collapsible.Root
                   defaultOpen={snapshot.couplings.length === 0}
@@ -1826,11 +2059,11 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
                       ▸
                     </Collapsible.Indicator>
                     <span>Suggested couplings</span>
-                    <span className="font-mono opacity-70">({snapshot.suggestions.length})</span>
+                    <span className="font-mono opacity-70">({filteredSuggestions.length})</span>
                   </Collapsible.Trigger>
                   <Collapsible.Content>
                     <div className={TW_GRID}>
-                      {snapshot.suggestions.map((s) => (
+                      {filteredSuggestions.map((s) => (
                         <SuggestionCard key={s.id} suggestion={s} busy={busy} act={act} />
                       ))}
                     </div>
@@ -1841,6 +2074,16 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
           </Tabs.Content>
 
           <Tabs.Content value="trajectories" className="grid gap-3">
+            <TokenFilterBar
+              tokens={trajectoryTokens}
+              query={filterQuery}
+              selectedTokens={selectedTokens}
+              shownCount={filteredTrajectories.length}
+              totalCount={snapshot.trajectories.length}
+              onQueryChange={setFilterQuery}
+              onSelectedTokensChange={setSelectedTokens}
+              onClear={clearFilter}
+            />
             {snapshot.trajectories.length === 0
               ? (
                 <div className={TW_CARD}>
@@ -1859,9 +2102,20 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
                   </div>
                 </div>
               )
+              : filteredTrajectories.length === 0
+              ? (
+                <div className={TW_CARD}>
+                  <p className="text-sm font-medium m-0">No matching trajectories</p>
+                  <div>
+                    <button type="button" className={TW_BTN} onClick={clearFilter}>
+                      Clear filter
+                    </button>
+                  </div>
+                </div>
+              )
               : (
                 <div className={TW_GRID}>
-                  {snapshot.trajectories.map((m) => (
+                  {filteredTrajectories.map((m) => (
                     <article key={m.id} className={TW_CARD}>
                       <div className="flex justify-between items-center gap-2 h-6">
                         <span className="font-semibold text-sm truncate">{m.id}</span>
@@ -1900,15 +2154,36 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
           </Tabs.Content>
 
           <Tabs.Content value="devices" className="grid gap-3">
+            <TokenFilterBar
+              tokens={deviceTokens}
+              query={filterQuery}
+              selectedTokens={selectedTokens}
+              shownCount={filteredDevices.length}
+              totalCount={snapshot.devices.length}
+              onQueryChange={setFilterQuery}
+              onSelectedTokensChange={setSelectedTokens}
+              onClear={clearFilter}
+            />
             {snapshot.devices.length === 0
               ? (
                 <p className="text-sm opacity-65 m-0">
                   Waiting for devices from <code className="font-mono">zigbee2mqtt/bridge/devices</code>.
                 </p>
               )
+              : filteredDevices.length === 0
+              ? (
+                <div className={TW_CARD}>
+                  <p className="text-sm font-medium m-0">No matching devices</p>
+                  <div>
+                    <button type="button" className={TW_BTN} onClick={clearFilter}>
+                      Clear filter
+                    </button>
+                  </div>
+                </div>
+              )
               : (
                 <div className={TW_GRID}>
-                  {snapshot.devices.map((d) => {
+                  {filteredDevices.map((d) => {
                     const summary = snapshot.deviceSummaries[d.friendlyName] ??
                       { otaLabel: "", scalarLine: "No live state reported yet." };
                     return (

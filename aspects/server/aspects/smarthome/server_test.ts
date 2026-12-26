@@ -3,6 +3,7 @@ import { createActor, machineFromJSON } from "xstate";
 import {
   applySnapshot,
   buildZigbeeDeviceUrl,
+  collectFilterTokens,
   collectNewNotices,
   computeControlDisplay,
   computeToggleNext,
@@ -16,11 +17,13 @@ import {
   type InitialPayload,
   inspectorDialogMachine,
   isBoilerplateDescription,
+  matchesTokenFilter,
   selectEnumControlKind,
   shouldShowSyncBadge,
   sliderMachine,
   streamMachine,
   summarizeTransitions,
+  tokenizeName,
 } from "./client.tsx";
 import {
   type BrokerTransport,
@@ -97,7 +100,7 @@ const FLOALT_DEVICES_JSON = [
       vendor: "IKEA",
       model: "E2002",
       exposes: [
-        { access: 1, label: "Action", property: "action", type: "enum", values: ["on", "off", "toggle"] },
+        { access: 1, category: "diagnostic", label: "Action", property: "action", type: "enum", values: ["on", "off", "toggle"] },
         { access: 1, category: "diagnostic", label: "Battery", property: "battery", type: "numeric", value_min: 0, value_max: 100 },
       ],
     },
@@ -318,7 +321,11 @@ Deno.test("Engine codecs, Z2M discovery, coupling suggestions, 24h trajectory, r
         ["state:toggle:stateful", "brightness:slider:stateful", "color_temp:slider:stateful", "effect:select:cmd"],
         "1 parameter -> 1 control mapping with stateful flag",
       );
-      assertEquals(engine.getDevices()[1]!.inputs, ["action"], "captures read-only button input");
+      assertEquals(
+        engine.getDevices()[1]!.inputs,
+        [{ property: "action", values: ["on", "off", "toggle"] }],
+        "captures read-only button input and values even when tagged diagnostic",
+      );
 
       const suggestions = engine.listSuggestions();
       assertEquals(
@@ -339,6 +346,53 @@ Deno.test("Engine codecs, Z2M discovery, coupling suggestions, 24h trajectory, r
       assert(toggleRes.ok && toggleRes.value.control?.type === "toggle", "toggle control saved");
       const sliderRes = await engine.saveMachineYaml("coupling", tempSug.id, tempSug.yaml);
       assert(sliderRes.ok && sliderRes.value.control?.type === "slider", "slider control saved");
+
+      const remoteRes = await engine.saveMachineYaml(
+        "coupling",
+        "studio_switch_to_floalt",
+        `id: studio_switch_to_floalt
+description: Control studio_light_floalt with studio_switch
+meta:
+  kind: coupling
+initial: ready
+states:
+  ready:
+    on:
+      mqtt:studio_switch:
+        - matches:
+            action: toggle
+          actions:
+            - type: publish
+              params:
+                device: studio_light_floalt
+                payload:
+                  state: TOGGLE
+        - matches:
+            action: "on"
+          actions:
+            - type: publish
+              params:
+                device: studio_light_floalt
+                payload:
+                  brightness_step: 40
+`,
+      );
+      assert(remoteRes.ok, "remote button coupling saved");
+      broker.deliver("zigbee2mqtt/studio_switch", { action: "toggle", battery: 47 });
+      await new Promise((r) => setTimeout(r, 5));
+      assertEquals(
+        broker.published.at(-1),
+        { topic: "zigbee2mqtt/studio_light_floalt/set", payload: { state: "TOGGLE" } },
+        "remote toggle action publishes TOGGLE",
+      );
+      broker.deliver("zigbee2mqtt/studio_switch", { action: "on", battery: 47 });
+      await new Promise((r) => setTimeout(r, 5));
+      assertEquals(
+        broker.published.at(-1),
+        { topic: "zigbee2mqtt/studio_light_floalt/set", payload: { brightness_step: 40 } },
+        "remote secondary action publishes brightness_step",
+      );
+      assert((await engine.deleteMachine("coupling", "studio_switch_to_floalt")).ok, "remote test coupling cleaned up");
 
       const eveningRes = await engine.saveMachineYaml("trajectory", "studio_light_floalt_evening", STUDIO_EVENING_YAML);
       assert(eveningRes.ok, "evening trajectory saved");
@@ -1035,4 +1089,41 @@ Deno.test("Client controller enforces monotonic snapshots, control display, slid
     "falls back to Z2M root when ieeeAddress is absent",
   );
   assertEquals(buildZigbeeDeviceUrl("", "0x804b50fffef513b2"), "", "returns empty string when ZIGBEE_URL unset");
+
+  // Tokenization and flat token filtering
+  assertEquals(
+    tokenizeName("Studio-Remote_Desk to 0xccccccfffe8a7d5f 1"),
+    ["studio", "remote", "desk"],
+    "splits underscores/hyphens/spaces, lowercases, drops connectors, digits, and hex IEEE addresses",
+  );
+  assertEquals(
+    collectFilterTokens([
+      "studio_light_floalt",
+      "studio_remote_desk",
+      "studio_remote_door",
+      "bedroom_light_lamp",
+    ]),
+    ["studio", "light", "remote", "bedroom", "desk", "door", "floalt", "lamp"],
+    "ranks shared room/role tokens by frequency then alphabetically",
+  );
+  assertEquals(
+    matchesTokenFilter("studio_remote_desk", "TRADFRI remote control", "", ["studio", "remote"]),
+    true,
+    "ANDs selected token chips against name tokens",
+  );
+  assertEquals(
+    matchesTokenFilter("studio_light_floalt", "FLOALT light panel", "", ["studio", "remote"]),
+    false,
+    "rejects item missing any selected token chip",
+  );
+  assertEquals(
+    matchesTokenFilter("studio_remote_desk", "TRADFRI remote control", "tradfri de", ["studio"]),
+    true,
+    "combines chip AND with substring query across name and description",
+  );
+  assertEquals(
+    matchesTokenFilter("0xccccccfffe8a7d5f", "TRADFRI remote control", "0xccc", []),
+    true,
+    "allows free-text search on raw IEEE addresses",
+  );
 });
