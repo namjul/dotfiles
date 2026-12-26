@@ -5,8 +5,9 @@
 <plus> = zoom 1
 <minus> = zoom -1
 
-# Print the current image file
-<Ctrl+p> = exec lp "$imv_current_file"
+# Print the current image file. Convert to PDF first: the Canon G600 drops
+# progressive JPEGs sent directly over IPP Everywhere, printing blank pages.
+<Ctrl+p> = exec sh -c 'tmp=$(mktemp --suffix=.pdf /tmp/imv-print-XXXXXX); magick "$imv_current_file" "$tmp" && lp -d canon-g600 "$tmp"; rm -f "$tmp"'
 
 # Trash the current image and quit the viewer (recoverable from Trash)
 <Ctrl+x> = exec gio trash -- "$imv_current_file"; quit
