@@ -1,16 +1,21 @@
 import * as Evolu from "@evolu/common";
 import * as Path from "node:path";
+import { createActor, SimulatedClock, waitFor } from "xstate";
 import {
   applyOptimisticDismiss,
   buildAppUrl,
+  createMailClientMachine,
   describeEmptyState,
   describeInboxPulse,
   formatListDate,
+  type MailClientTransport,
+  type MailToastPayload,
+  type MailUrlSyncPayload,
   parseClassification,
   resolveVimKey,
   splitNavCategories,
 } from "./client.tsx";
-import { createMailStore, type MessageSummary } from "./store.ts";
+import { createMailStore, type MessageDetail, type MessageSummary } from "./store.ts";
 import {
   createMailApp,
   type DismissApiResponse,
@@ -359,4 +364,149 @@ Deno.test("client.tsx pure helpers handle Vim chords, input guards, tab splittin
     categories: [{ name: "all", count: 0 }],
   });
   Evolu.assert(emptyWindow.actionKind === "all_time", "empty 7d window should offer Show All time");
+});
+
+Deno.test("createMailClientMachine coordinates chords, async loads, optimistic dismiss + rollback, and undo via XState", async () => {
+  const makeSummary = (id: number, hasHtml = true): MessageSummary => ({
+    id,
+    filename: `new/${id}.eml`,
+    fromName: `Sender ${id}`,
+    fromAddress: `s${id}@example.test`,
+    toText: "me@example.test",
+    subject: `Subject ${id}`,
+    dateMs: 1700000000000 + id * 1000,
+    snippet: `Snippet ${id}`,
+    hasHtml,
+    attachmentCount: 0,
+    sizeBytes: 512,
+    category: "personal",
+    directToYou: true,
+    needsAction: true,
+    urgency: "high",
+    needsReview: false,
+    dismissedAt: undefined,
+  });
+  const makeDetail = (id: number, hasHtml = true): MessageDetail => ({
+    ...makeSummary(id, hasHtml),
+    messageId: `<${id}@example.test>`,
+    inReplyTo: undefined,
+    referencesHdr: undefined,
+    listId: "",
+    listUnsubscribe: "",
+    bodyText: `Body ${id}`,
+    classificationJson: undefined,
+    classifiedAt: 1700000000000,
+    attachments: [],
+  });
+
+  let failNextDismiss = false;
+  const dismissedCalls: Array<{ readonly id: number; readonly dismissed: boolean }> = [];
+  const transport: MailClientTransport = {
+    fetchMessages: ({ cat, page }) =>
+      Promise.resolve({
+        indexReady: true,
+        categories: [
+          { name: "all", count: 2 },
+          { name: "urgent", count: 2 },
+        ],
+        list: {
+          items: cat === "urgent" ? [makeSummary(1), makeSummary(2)] : [makeSummary(1)],
+          total: cat === "urgent" ? 2 : 1,
+          page,
+          pageSize: 50,
+          totalPages: 1,
+        },
+      }),
+    fetchMessageDetail: ({ id }) => Promise.resolve(makeDetail(id)),
+    dismissMessage: ({ id, dismissed }) => {
+      dismissedCalls.push({ id, dismissed });
+      if (failNextDismiss) {
+        failNextDismiss = false;
+        return Promise.reject(new Error("boom"));
+      }
+      return Promise.resolve({
+        id,
+        dismissedAt: dismissed ? 1700000099000 : undefined,
+        categories: dismissed
+          ? [{ name: "all", count: 2 }, { name: "urgent", count: 1 }, { name: "done", count: 1 }]
+          : [{ name: "all", count: 2 }, { name: "urgent", count: 2 }],
+      });
+    },
+  };
+
+  const initial: MailInitialPayload = {
+    userEmail: "me@example.test",
+    indexReady: true,
+    categories: [{ name: "all", count: 2 }, { name: "urgent", count: 2 }],
+    list: {
+      items: [makeSummary(1), makeSummary(2)],
+      total: 2,
+      page: 1,
+      pageSize: 50,
+      totalPages: 1,
+    },
+    activeCategory: "urgent",
+    query: "",
+    window: "all",
+    selectedMessage: makeDetail(1),
+  };
+
+  const clock = new SimulatedClock();
+  const machine = createMailClientMachine({
+    initial,
+    transport,
+    isDesktop: () => true,
+    nowMs: () => 1700000099000,
+  });
+  const actor = createActor(machine, { clock });
+  const urls: Array<MailUrlSyncPayload> = [];
+  const toasts: Array<MailToastPayload> = [];
+  actor.on("urlSync", (e) => urls.push(e));
+  actor.on("toast", (e) => toasts.push(e));
+  actor.start();
+
+  // 1. Chord region uses XState's native 800ms timer (no manual setTimeout).
+  actor.send({ type: "START_G" });
+  Evolu.assert(actor.getSnapshot().matches({ chord: "pendingG" }), "START_G should enter pendingG");
+  clock.increment(800);
+  Evolu.assert(actor.getSnapshot().matches({ chord: "idle" }), "pendingG should expire after 800ms");
+
+  // 2. Overlay & viewMode regions transition cleanly and reset viewMode on selection change.
+  actor.send({ type: "TOGGLE_HELP" });
+  Evolu.assert(actor.getSnapshot().matches({ overlay: "help" }), "TOGGLE_HELP opens help");
+  actor.send({ type: "ESCAPE" });
+  Evolu.assert(actor.getSnapshot().matches({ overlay: "closed" }), "ESCAPE closes help");
+
+  actor.send({ type: "TOGGLE_VIEW_MODE" });
+  Evolu.assert(actor.getSnapshot().matches({ viewMode: "text" }), "TOGGLE_VIEW_MODE enters text");
+  actor.send({ type: "SELECT_MESSAGE", id: 2 });
+  Evolu.assert(actor.getSnapshot().matches({ viewMode: "html" }), "SELECT_MESSAGE resets viewMode to html");
+  await waitFor(actor, (s) => s.matches({ detail: "idle" }));
+  Evolu.assert(actor.getSnapshot().context.selectedDetail?.id === 2, "detail actor should load message 2");
+
+  // 3. Optimistic dismiss fails -> automatic rollback + error toast.
+  failNextDismiss = true;
+  actor.send({ type: "TOGGLE_DONE_SELECTED" });
+  Evolu.assert(actor.getSnapshot().context.list.items.length === 1, "optimistic dismiss removes item immediately");
+  await waitFor(actor, (s) => s.matches({ triage: "idle" }));
+  Evolu.assert(actor.getSnapshot().context.list.items.length === 2, "failed dismiss must roll back list items");
+  Evolu.assert(actor.getSnapshot().context.selectedId === 2, "failed dismiss must restore selectedId");
+  Evolu.assert(toasts.at(-1)?.level === "error", "failed dismiss should emit error toast");
+
+  // 4. Optimistic dismiss succeeds -> advances selection, updates categories, emits undo toast, and UNDO_LAST restores.
+  actor.send({ type: "TOGGLE_DONE_SELECTED" });
+  await waitFor(actor, (s) => s.matches({ triage: "idle", detail: "idle" }));
+  Evolu.assert(actor.getSnapshot().context.selectedId === 1, "dismissing msg 2 should advance to msg 1");
+  Evolu.assert(toasts.at(-1)?.undo?.id === 2, "successful dismiss should emit undoable toast");
+
+  actor.send({ type: "UNDO_LAST" });
+  await waitFor(actor, (s) => s.matches({ triage: "idle", list: "idle", detail: "idle" }));
+  Evolu.assert(
+    dismissedCalls.at(-1)?.id === 2 && dismissedCalls.at(-1)?.dismissed === false,
+    "UNDO_LAST should send dismissed=false for message 2",
+  );
+  Evolu.assert(actor.getSnapshot().context.selectedId === 2, "UNDO_LAST should reload and preserve msg 2");
+  Evolu.assert(urls.length > 0, "urlSync should be emitted on navigation");
+
+  actor.stop();
 });

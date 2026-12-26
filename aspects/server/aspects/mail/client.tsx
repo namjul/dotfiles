@@ -10,8 +10,17 @@ import { SegmentGroup } from "@ark-ui/react/segment-group";
 import { Tabs } from "@ark-ui/react/tabs";
 import { createToaster, Toast, Toaster } from "@ark-ui/react/toast";
 import { Toggle } from "@ark-ui/react/toggle";
-import { type FormEvent, type JSX, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type JSX,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import { createRoot } from "react-dom/client";
+import { createActor, createAsyncLogic, setup, types } from "xstate";
 import type {
   AttachmentRecord,
   CategoryCount,
@@ -27,12 +36,28 @@ import type {
 } from "./web.ts";
 
 // ============================================================================
-// 1. Pure Client State, Vim Keybinding & Projection Logic (Directly Testable)
+// 1. Pure Client Projection & Vim Keybinding Logic (Directly Testable in Deno)
 // ============================================================================
 
 const TRIAGE_ORDER: ReadonlyArray<string> = ["urgent", "action", "review", "done"];
 const TRIAGE_SET = new Set(TRIAGE_ORDER);
 const ACTIVE_TRIAGE_SET = new Set(["urgent", "action", "review"]);
+const HALF_PAGE_STEP = 10;
+
+const SHORT_MONTHS: ReadonlyArray<string> = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
 
 export interface SplitCategories {
   readonly triage: ReadonlyArray<CategoryCount>;
@@ -48,6 +73,19 @@ export interface ClassificationRow {
 export interface ParsedClassification {
   readonly model: string;
   readonly rows: ReadonlyArray<ClassificationRow>;
+}
+
+export interface EmptyStateCopy {
+  readonly headline: string;
+  readonly detail: string;
+  readonly actionLabel?: string | undefined;
+  readonly actionKind?: "clear_search" | "all_time" | "goto_action" | "goto_all" | undefined;
+}
+
+export interface InboxPulse {
+  readonly label: string;
+  readonly tone: "urgent" | "action" | "clear";
+  readonly targetTab: string;
 }
 
 export type VimCommand =
@@ -133,34 +171,6 @@ export const formatCategoryLabel = (name: string): string => {
   }
 };
 
-const SHORT_MONTHS: ReadonlyArray<string> = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-];
-
-export interface EmptyStateCopy {
-  readonly headline: string;
-  readonly detail: string;
-  readonly actionLabel?: string | undefined;
-  readonly actionKind?: "clear_search" | "all_time" | "goto_action" | "goto_all" | undefined;
-}
-
-export interface InboxPulse {
-  readonly label: string;
-  readonly tone: "urgent" | "action" | "clear";
-  readonly targetTab: string;
-}
-
 export const formatDate = (ms: number): string => {
   const d = new Date(ms);
   if (Number.isNaN(d.getTime())) return "";
@@ -226,7 +236,7 @@ export const describeEmptyState = (params: {
       headline: `Nothing matched "${trimmedQ}".`,
       detail: params.window !== "all"
         ? `Only searched the last ${params.window} in ${formatCategoryLabel(params.activeCategory)}.`
-        : `Try another keyword or widen to All.`,
+        : "Try another keyword or widen to All.",
       actionLabel: params.window !== "all" ? "Search All time" : "Clear search",
       actionKind: params.window !== "all" ? "all_time" : "clear_search",
     };
@@ -234,7 +244,7 @@ export const describeEmptyState = (params: {
   if (params.window !== "all") {
     return {
       headline: `Quiet stretch — nothing in the last ${params.window}.`,
-      detail: `Older mail is still indexed in the archive.`,
+      detail: "Older mail is still indexed in the archive.",
       actionLabel: "Show All time",
       actionKind: "all_time",
     };
@@ -478,7 +488,816 @@ export const applyOptimisticDismiss = (
 };
 
 // ============================================================================
-// 2. React 19 + Ark UI Views
+// 2. Explicit XState v6 Parallel Statechart & Transport Seam
+// ============================================================================
+
+export interface MailClientTransport {
+  readonly fetchMessages: (params: {
+    readonly cat: string;
+    readonly q: string;
+    readonly win: RecencyWindow;
+    readonly page: number;
+    readonly signal: AbortSignal;
+  }) => Promise<MessagesApiResponse>;
+  readonly fetchMessageDetail: (params: {
+    readonly id: number;
+    readonly signal: AbortSignal;
+  }) => Promise<MessageDetail>;
+  readonly dismissMessage: (params: {
+    readonly id: number;
+    readonly dismissed: boolean;
+    readonly win: RecencyWindow;
+    readonly signal: AbortSignal;
+  }) => Promise<DismissApiResponse>;
+}
+
+export interface ListQueryParams {
+  readonly cat: string;
+  readonly q: string;
+  readonly win: RecencyWindow;
+  readonly page: number;
+  readonly preserveSelectedId?: number | undefined;
+}
+
+export interface LastUndoAction {
+  readonly id: number;
+  readonly previousDismissed: boolean;
+  readonly subject: string;
+}
+
+interface DismissRollback {
+  readonly id: number;
+  readonly items: ReadonlyArray<MessageSummary>;
+  readonly total: number;
+  readonly selectedId: number | undefined;
+  readonly selectedDetail: MessageDetail | undefined;
+  readonly cachedDetail: MessageDetail | undefined;
+}
+
+interface PendingDismiss {
+  readonly id: number;
+  readonly subject: string;
+  readonly dismissed: boolean;
+  readonly win: RecencyWindow;
+  readonly showUndoToast: boolean;
+  readonly reloadAfter: boolean;
+  readonly advancedSelectedId: number | undefined;
+}
+
+export interface MailMachineContext {
+  readonly indexReady: boolean;
+  readonly categories: ReadonlyArray<CategoryCount>;
+  readonly list: ListMessagesResult;
+  readonly activeCategory: string;
+  readonly query: string;
+  readonly searchDraft: string;
+  readonly window: RecencyWindow;
+  readonly page: number;
+  readonly selectedId: number | undefined;
+  readonly selectedDetail: MessageDetail | undefined;
+  readonly detailCache: ReadonlyMap<number, MessageDetail>;
+  readonly lastUndo: LastUndoAction | undefined;
+  readonly pendingList: ListQueryParams | undefined;
+  readonly pendingDetailId: number | undefined;
+  readonly pendingDismiss: PendingDismiss | undefined;
+  readonly dismissRollback: DismissRollback | undefined;
+}
+
+export interface MailToastPayload {
+  readonly level: "info" | "error";
+  readonly title: string;
+  readonly description: string;
+  readonly undo?: {
+    readonly id: number;
+    readonly subject: string;
+    readonly dismissed: boolean;
+  } | undefined;
+}
+
+export interface MailUrlSyncPayload {
+  readonly cat: string;
+  readonly q: string;
+  readonly win: RecencyWindow;
+  readonly page: number;
+  readonly m?: number | undefined;
+}
+
+export interface CreateMailMachineOptions {
+  readonly initial: MailInitialPayload;
+  readonly transport: MailClientTransport;
+  readonly isDesktop: () => boolean;
+  readonly nowMs?: (() => number) | undefined;
+}
+
+const errorMessageOf = (cause: unknown): string =>
+  cause instanceof Error ? cause.message : String(cause);
+
+export const createBrowserMailTransport = (): MailClientTransport => ({
+  fetchMessages: async ({ cat, q, win, page, signal }): Promise<MessagesApiResponse> => {
+    const sp = new URLSearchParams();
+    if (q.trim()) sp.set("q", q.trim());
+    if (cat !== "all") sp.set("cat", cat);
+    if (win !== "all") sp.set("win", win);
+    if (page > 1) sp.set("page", String(page));
+    const res = await fetch(`/api/messages?${sp.toString()}`, {
+      headers: { accept: "application/json" },
+      signal,
+    });
+    if (res.status === 401 || res.redirected) {
+      throw new Error("Session expired — reload to sign back in via Pocket ID.");
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as MessagesApiResponse;
+  },
+
+  fetchMessageDetail: async ({ id, signal }): Promise<MessageDetail> => {
+    const res = await fetch(`/api/messages/${id}`, {
+      headers: { accept: "application/json" },
+      signal,
+    });
+    if (res.status === 401 || res.redirected) {
+      throw new Error("Session expired — reload to sign back in via Pocket ID.");
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as MessageDetail;
+  },
+
+  dismissMessage: async ({ id, dismissed, win, signal }): Promise<DismissApiResponse> => {
+    const sp = win !== "all" ? `?win=${win}` : "";
+    const res = await fetch(`/api/messages/${id}/dismiss${sp}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ dismissed }),
+      signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as DismissApiResponse;
+  },
+});
+
+const withUpdatedCache = (
+  cache: ReadonlyMap<number, MessageDetail>,
+  id: number,
+  detail: MessageDetail | undefined,
+): ReadonlyMap<number, MessageDetail> => {
+  const next = new Map(cache);
+  if (detail === undefined) next.delete(id);
+  else next.set(id, detail);
+  return next;
+};
+
+export const createMailClientMachine = (options: CreateMailMachineOptions) => {
+  const { initial, transport, isDesktop } = options;
+  const nowMs = options.nowMs ?? (() => Date.now());
+  const initialSelectedId = initial.selectedMessage !== undefined
+    ? initial.selectedMessage.id
+    : isDesktop()
+    ? initial.list.items[0]?.id
+    : undefined;
+  const initialCache = initial.selectedMessage !== undefined
+    ? new Map([[initial.selectedMessage.id, initial.selectedMessage]])
+    : new Map<number, MessageDetail>();
+  const needsInitialDetail = initialSelectedId !== undefined &&
+    initial.selectedMessage?.id !== initialSelectedId;
+
+  return setup({
+    schemas: {
+      context: types<MailMachineContext>(),
+      events: {
+        SET_SEARCH_DRAFT: types<{ readonly value: string }>(),
+        LOAD_LIST: types<ListQueryParams>(),
+        SELECT_MESSAGE: types<{ readonly id: number }>(),
+        CLEAR_SELECTION: types<Record<never, never>>(),
+        LOAD_DETAIL: types<{ readonly id: number }>(),
+        DISMISS_MESSAGE: types<{
+          readonly id: number;
+          readonly subject: string;
+          readonly dismissed: boolean;
+          readonly showUndoToast: boolean;
+          readonly reloadAfter?: boolean | undefined;
+        }>(),
+        TOGGLE_DONE_SELECTED: types<Record<never, never>>(),
+        UNDO_LAST: types<Record<never, never>>(),
+        START_G: types<Record<never, never>>(),
+        CLEAR_CHORD: types<Record<never, never>>(),
+        TOGGLE_HELP: types<Record<never, never>>(),
+        SET_HELP: types<{ readonly open: boolean }>(),
+        TOGGLE_VIEW_MODE: types<Record<never, never>>(),
+        ESCAPE: types<Record<never, never>>(),
+      },
+      emitted: {
+        urlSync: types<MailUrlSyncPayload>(),
+        toast: types<MailToastPayload>(),
+      },
+    },
+    actors: {
+      fetchList: createAsyncLogic({
+        run: ({ input, signal }: { readonly input: ListQueryParams; readonly signal: AbortSignal }) =>
+          transport.fetchMessages({
+            cat: input.cat,
+            q: input.q,
+            win: input.win,
+            page: input.page,
+            signal,
+          }),
+      }),
+      fetchDetail: createAsyncLogic({
+        run: ({ input, signal }: { readonly input: { readonly id: number }; readonly signal: AbortSignal }) =>
+          transport.fetchMessageDetail({ id: input.id, signal }),
+      }),
+      dismissMessage: createAsyncLogic({
+        run: ({
+          input,
+          signal,
+        }: {
+          readonly input: {
+            readonly id: number;
+            readonly dismissed: boolean;
+            readonly win: RecencyWindow;
+          };
+          readonly signal: AbortSignal;
+        }) => transport.dismissMessage({ ...input, signal }),
+      }),
+    },
+  }).createMachine({
+    id: "mailClient",
+    type: "parallel",
+    context: {
+      indexReady: initial.indexReady,
+      categories: initial.categories,
+      list: initial.list,
+      activeCategory: initial.activeCategory,
+      query: initial.query,
+      searchDraft: initial.query,
+      window: initial.window,
+      page: initial.list.page,
+      selectedId: initialSelectedId,
+      selectedDetail: initial.selectedMessage,
+      detailCache: initialCache,
+      lastUndo: undefined,
+      pendingList: undefined,
+      pendingDetailId: needsInitialDetail ? initialSelectedId : undefined,
+      pendingDismiss: undefined,
+      dismissRollback: undefined,
+    },
+    on: {
+      SET_SEARCH_DRAFT: {
+        context: ({ event }) => ({ searchDraft: event.value }),
+      },
+      TOGGLE_DONE_SELECTED: {
+        to: ({ context }, enq) => {
+          const target = context.selectedDetail ??
+            (context.selectedId !== undefined
+              ? context.list.items.find((m) => m.id === context.selectedId)
+              : undefined);
+          if (target !== undefined) {
+            enq.raise({
+              type: "DISMISS_MESSAGE",
+              id: target.id,
+              subject: target.subject,
+              dismissed: target.dismissedAt === undefined,
+              showUndoToast: true,
+            });
+          }
+          return {};
+        },
+      },
+      UNDO_LAST: {
+        to: ({ context }, enq) => {
+          if (context.lastUndo !== undefined) {
+            enq.raise({
+              type: "DISMISS_MESSAGE",
+              id: context.lastUndo.id,
+              subject: context.lastUndo.subject,
+              dismissed: context.lastUndo.previousDismissed,
+              showUndoToast: false,
+              reloadAfter: true,
+            });
+          }
+          return {};
+        },
+      },
+    },
+    states: {
+      list: {
+        initial: "idle",
+        states: {
+          idle: {
+            on: {
+              LOAD_LIST: {
+                target: "loading",
+                context: ({ event }) => ({
+                  activeCategory: event.cat,
+                  query: event.q,
+                  searchDraft: event.q,
+                  window: event.win,
+                  page: event.page,
+                  pendingList: {
+                    cat: event.cat,
+                    q: event.q,
+                    win: event.win,
+                    page: event.page,
+                    preserveSelectedId: event.preserveSelectedId,
+                  },
+                }),
+              },
+            },
+          },
+          loading: {
+            on: {
+              LOAD_LIST: {
+                target: "loading",
+                reenter: true,
+                context: ({ event }) => ({
+                  activeCategory: event.cat,
+                  query: event.q,
+                  searchDraft: event.q,
+                  window: event.win,
+                  page: event.page,
+                  pendingList: {
+                    cat: event.cat,
+                    q: event.q,
+                    win: event.win,
+                    page: event.page,
+                    preserveSelectedId: event.preserveSelectedId,
+                  },
+                }),
+              },
+            },
+            invoke: {
+              src: "fetchList",
+              input: ({ context }) =>
+                context.pendingList ?? {
+                  cat: context.activeCategory,
+                  q: context.query,
+                  win: context.window,
+                  page: context.page,
+                },
+              onDone: {
+                to: ({ context, event }, enq) => {
+                  const data = event.output;
+                  const preserve = context.pendingList?.preserveSelectedId;
+                  const nextId = preserve !== undefined &&
+                      data.list.items.some((m) => m.id === preserve)
+                    ? preserve
+                    : isDesktop()
+                    ? data.list.items[0]?.id
+                    : undefined;
+                  const cached = nextId !== undefined ? context.detailCache.get(nextId) : undefined;
+
+                  enq.emit({
+                    type: "urlSync",
+                    cat: context.activeCategory,
+                    q: context.query,
+                    win: context.window,
+                    page: data.list.page,
+                    m: nextId,
+                  });
+                  if (nextId !== undefined) {
+                    enq.raise({ type: "LOAD_DETAIL", id: nextId });
+                  }
+
+                  return {
+                    target: "idle",
+                    context: {
+                      indexReady: data.indexReady,
+                      categories: data.categories,
+                      list: data.list,
+                      page: data.list.page,
+                      selectedId: nextId,
+                      selectedDetail: cached,
+                      pendingList: undefined,
+                    },
+                  };
+                },
+              },
+              onError: {
+                to: ({ event }, enq) => {
+                  enq.emit({
+                    type: "toast",
+                    level: "error",
+                    title: "Failed to load messages",
+                    description: errorMessageOf(event.error),
+                  });
+                  return {
+                    target: "idle",
+                    context: { pendingList: undefined },
+                  };
+                },
+              },
+            },
+          },
+        },
+      },
+
+      detail: {
+        initial: needsInitialDetail ? "loading" : "idle",
+        states: {
+          idle: {
+            on: {
+              SELECT_MESSAGE: {
+                to: ({ context, event }, enq) => {
+                  const cached = context.detailCache.get(event.id);
+                  enq.emit({
+                    type: "urlSync",
+                    cat: context.activeCategory,
+                    q: context.query,
+                    win: context.window,
+                    page: context.page,
+                    m: event.id,
+                  });
+                  return {
+                    target: "loading",
+                    context: {
+                      selectedId: event.id,
+                      selectedDetail: cached,
+                      pendingDetailId: event.id,
+                    },
+                  };
+                },
+              },
+              LOAD_DETAIL: {
+                target: "loading",
+                context: ({ context, event }) => ({
+                  selectedId: event.id,
+                  selectedDetail: context.detailCache.get(event.id),
+                  pendingDetailId: event.id,
+                }),
+              },
+              CLEAR_SELECTION: {
+                to: ({ context }, enq) => {
+                  enq.emit({
+                    type: "urlSync",
+                    cat: context.activeCategory,
+                    q: context.query,
+                    win: context.window,
+                    page: context.page,
+                    m: undefined,
+                  });
+                  return {
+                    context: {
+                      selectedId: undefined,
+                      selectedDetail: undefined,
+                      pendingDetailId: undefined,
+                    },
+                  };
+                },
+              },
+            },
+          },
+          loading: {
+            on: {
+              SELECT_MESSAGE: {
+                to: ({ context, event }, enq) => {
+                  const cached = context.detailCache.get(event.id);
+                  enq.emit({
+                    type: "urlSync",
+                    cat: context.activeCategory,
+                    q: context.query,
+                    win: context.window,
+                    page: context.page,
+                    m: event.id,
+                  });
+                  return {
+                    target: "loading",
+                    reenter: true,
+                    context: {
+                      selectedId: event.id,
+                      selectedDetail: cached,
+                      pendingDetailId: event.id,
+                    },
+                  };
+                },
+              },
+              LOAD_DETAIL: {
+                target: "loading",
+                reenter: true,
+                context: ({ context, event }) => ({
+                  selectedId: event.id,
+                  selectedDetail: context.detailCache.get(event.id),
+                  pendingDetailId: event.id,
+                }),
+              },
+              CLEAR_SELECTION: {
+                to: ({ context }, enq) => {
+                  enq.emit({
+                    type: "urlSync",
+                    cat: context.activeCategory,
+                    q: context.query,
+                    win: context.window,
+                    page: context.page,
+                    m: undefined,
+                  });
+                  return {
+                    target: "idle",
+                    context: {
+                      selectedId: undefined,
+                      selectedDetail: undefined,
+                      pendingDetailId: undefined,
+                    },
+                  };
+                },
+              },
+            },
+            invoke: {
+              src: "fetchDetail",
+              input: ({ context }) => ({ id: context.pendingDetailId ?? context.selectedId ?? 0 }),
+              onDone: {
+                target: "idle",
+                context: ({ context, event }) => {
+                  const detail = event.output;
+                  const nextCache = withUpdatedCache(context.detailCache, detail.id, detail);
+                  return {
+                    detailCache: nextCache,
+                    selectedDetail: context.selectedId === detail.id ? detail : context.selectedDetail,
+                    pendingDetailId: undefined,
+                  };
+                },
+              },
+              onError: {
+                to: ({ event }, enq) => {
+                  enq.emit({
+                    type: "toast",
+                    level: "error",
+                    title: "Failed to load message",
+                    description: errorMessageOf(event.error),
+                  });
+                  return {
+                    target: "idle",
+                    context: { pendingDetailId: undefined },
+                  };
+                },
+              },
+            },
+          },
+        },
+      },
+
+      triage: {
+        initial: "idle",
+        states: {
+          idle: {
+            on: {
+              DISMISS_MESSAGE: {
+                to: ({ context, event }, enq) => {
+                  const ts = nowMs();
+                  const prevCached = context.detailCache.get(event.id);
+                  const rollback: DismissRollback = {
+                    id: event.id,
+                    items: context.list.items,
+                    total: context.list.total,
+                    selectedId: context.selectedId,
+                    selectedDetail: context.selectedDetail,
+                    cachedDetail: prevCached,
+                  };
+
+                  const optimistic = applyOptimisticDismiss(
+                    context.list.items,
+                    context.activeCategory,
+                    event.id,
+                    event.dismissed,
+                    ts,
+                  );
+
+                  const nextCache = prevCached !== undefined
+                    ? withUpdatedCache(context.detailCache, event.id, {
+                      ...prevCached,
+                      dismissedAt: event.dismissed ? ts : undefined,
+                    })
+                    : context.detailCache;
+
+                  let nextSelectedId = context.selectedId;
+                  let nextSelectedDetail = context.selectedDetail;
+                  let advancedSelectedId: number | undefined;
+
+                  if (optimistic.removedFromList) {
+                    nextSelectedId = isDesktop() ? optimistic.nextSelectedId : undefined;
+                    nextSelectedDetail = nextSelectedId !== undefined
+                      ? nextCache.get(nextSelectedId)
+                      : undefined;
+                    advancedSelectedId = nextSelectedId;
+                    enq.emit({
+                      type: "urlSync",
+                      cat: context.activeCategory,
+                      q: context.query,
+                      win: context.window,
+                      page: context.page,
+                      m: nextSelectedId,
+                    });
+                    if (nextSelectedId !== undefined) {
+                      enq.raise({ type: "LOAD_DETAIL", id: nextSelectedId });
+                    }
+                  } else if (context.selectedDetail?.id === event.id) {
+                    nextSelectedDetail = {
+                      ...context.selectedDetail,
+                      dismissedAt: event.dismissed ? ts : undefined,
+                    };
+                  }
+
+                  return {
+                    target: "submitting",
+                    context: {
+                      list: {
+                        ...context.list,
+                        items: optimistic.items,
+                        total: optimistic.removedFromList
+                          ? Math.max(0, context.list.total - 1)
+                          : context.list.total,
+                      },
+                      selectedId: nextSelectedId,
+                      selectedDetail: nextSelectedDetail,
+                      detailCache: nextCache,
+                      dismissRollback: rollback,
+                      pendingDismiss: {
+                        id: event.id,
+                        subject: event.subject,
+                        dismissed: event.dismissed,
+                        win: context.window,
+                        showUndoToast: event.showUndoToast,
+                        reloadAfter: event.reloadAfter === true,
+                        advancedSelectedId,
+                      },
+                    },
+                  };
+                },
+              },
+            },
+          },
+          submitting: {
+            invoke: {
+              src: "dismissMessage",
+              input: ({ context }) => ({
+                id: context.pendingDismiss?.id ?? 0,
+                dismissed: context.pendingDismiss?.dismissed ?? true,
+                win: context.pendingDismiss?.win ?? context.window,
+              }),
+              onDone: {
+                to: ({ context, event }, enq) => {
+                  const data = event.output;
+                  const pending = context.pendingDismiss;
+                  const cachedAfter = context.detailCache.get(data.id);
+                  const nextCache = cachedAfter !== undefined
+                    ? withUpdatedCache(context.detailCache, data.id, {
+                      ...cachedAfter,
+                      dismissedAt: data.dismissedAt,
+                    })
+                    : context.detailCache;
+                  const nextSelectedDetail = context.selectedDetail?.id === data.id
+                    ? { ...context.selectedDetail, dismissedAt: data.dismissedAt }
+                    : context.selectedDetail;
+
+                  const nextUndo = pending !== undefined
+                    ? {
+                      id: pending.id,
+                      previousDismissed: !pending.dismissed,
+                      subject: pending.subject,
+                    }
+                    : context.lastUndo;
+
+                  if (pending?.showUndoToast) {
+                    enq.emit({
+                      type: "toast",
+                      level: "info",
+                      title: pending.dismissed ? "Marked Done" : "Restored from Done",
+                      description: pending.subject.slice(0, 72),
+                      undo: {
+                        id: pending.id,
+                        subject: pending.subject,
+                        dismissed: !pending.dismissed,
+                      },
+                    });
+                  }
+
+                  if (pending?.reloadAfter) {
+                    enq.raise({
+                      type: "LOAD_LIST",
+                      cat: context.activeCategory,
+                      q: context.query,
+                      win: context.window,
+                      page: context.page,
+                      preserveSelectedId: pending.id,
+                    });
+                  }
+
+                  return {
+                    target: "idle",
+                    context: {
+                      categories: data.categories,
+                      detailCache: nextCache,
+                      selectedDetail: nextSelectedDetail,
+                      lastUndo: nextUndo,
+                      pendingDismiss: undefined,
+                      dismissRollback: undefined,
+                    },
+                  };
+                },
+              },
+              onError: {
+                to: ({ context, event }, enq) => {
+                  const rb = context.dismissRollback;
+                  enq.emit({
+                    type: "toast",
+                    level: "error",
+                    title: "Failed to update triage state",
+                    description: errorMessageOf(event.error),
+                  });
+                  if (rb === undefined) {
+                    return {
+                      target: "idle",
+                      context: { pendingDismiss: undefined, dismissRollback: undefined },
+                    };
+                  }
+                  const restoredCache = withUpdatedCache(
+                    context.detailCache,
+                    rb.id,
+                    rb.cachedDetail,
+                  );
+                  return {
+                    target: "idle",
+                    context: {
+                      list: { ...context.list, items: rb.items, total: rb.total },
+                      selectedId: rb.selectedId,
+                      selectedDetail: rb.selectedDetail,
+                      detailCache: restoredCache,
+                      pendingDismiss: undefined,
+                      dismissRollback: undefined,
+                    },
+                  };
+                },
+              },
+            },
+          },
+        },
+      },
+
+      chord: {
+        initial: "idle",
+        states: {
+          idle: {
+            on: {
+              START_G: { target: "pendingG" },
+            },
+          },
+          pendingG: {
+            after: {
+              "800ms": { target: "idle" },
+            },
+            on: {
+              CLEAR_CHORD: { target: "idle" },
+              ESCAPE: { target: "idle" },
+            },
+          },
+        },
+      },
+
+      overlay: {
+        initial: "closed",
+        states: {
+          closed: {
+            on: {
+              TOGGLE_HELP: { target: "help" },
+              SET_HELP: {
+                to: ({ event }) => (event.open ? { target: "help" } : {}),
+              },
+            },
+          },
+          help: {
+            on: {
+              TOGGLE_HELP: { target: "closed" },
+              ESCAPE: { target: "closed" },
+              SET_HELP: {
+                to: ({ event }) => (event.open ? {} : { target: "closed" }),
+              },
+            },
+          },
+        },
+      },
+
+      viewMode: {
+        initial: "html",
+        states: {
+          html: {
+            on: {
+              TOGGLE_VIEW_MODE: {
+                to: ({ context }) => (context.selectedDetail?.hasHtml ? { target: "text" } : {}),
+              },
+            },
+          },
+          text: {
+            on: {
+              TOGGLE_VIEW_MODE: { target: "html" },
+              SELECT_MESSAGE: { target: "html" },
+              CLEAR_SELECTION: { target: "html" },
+            },
+          },
+        },
+      },
+    },
+  });
+};
+
+// ============================================================================
+// 3. React 19 + Ark UI Views
 // ============================================================================
 
 const TW_PILL =
@@ -504,8 +1323,6 @@ const WINDOW_OPTIONS: ReadonlyArray<{ readonly value: RecencyWindow; readonly la
   { value: "all", label: "All" },
 ];
 
-const HALF_PAGE_STEP = 10;
-
 const SHORTCUT_ITEMS: ReadonlyArray<readonly [string, string]> = [
   ["j / k or ↓ / ↑", "Next / previous message"],
   ["Ctrl-d / Ctrl-u", "Jump half-page down / up (10 messages)"],
@@ -528,17 +1345,14 @@ const toaster = createToaster({
   duration: 6000,
 });
 
-interface LastUndoAction {
-  readonly id: number;
-  readonly previousDismissed: boolean;
-  readonly subject: string;
-}
-
 const isEditableElement = (target: EventTarget | null): boolean => {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
 };
+
+const isDesktopViewport = (): boolean =>
+  typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches;
 
 const TriagePills = ({ msg }: { readonly msg: MessageSummary }): JSX.Element => (
   <>
@@ -694,7 +1508,7 @@ const MessageReaderPane = ({
             : null}
         </div>
         <span className="font-mono text-xs opacity-60">
-          {loading ? "updating..." : <Format.Byte value={msg.sizeBytes} />}
+          {loading ? "updating…" : <Format.Byte value={msg.sizeBytes} />}
         </span>
       </div>
 
@@ -750,339 +1564,93 @@ const MessageReaderPane = ({
 };
 
 const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Element => {
-  const [indexReady, setIndexReady] = useState(initial.indexReady);
-  const [categories, setCategories] = useState<ReadonlyArray<CategoryCount>>(initial.categories);
-  const [list, setList] = useState<ListMessagesResult>(initial.list);
-  const [activeCategory, setActiveCategory] = useState(initial.activeCategory);
-  const [query, setQuery] = useState(initial.query);
-  const [searchDraft, setSearchDraft] = useState(initial.query);
-  const [windowVal, setWindowVal] = useState<RecencyWindow>(initial.window);
-  const [page, setPage] = useState(initial.list.page);
-  const [selectedId, setSelectedId] = useState<number | undefined>(() => {
-    if (initial.selectedMessage !== undefined) return initial.selectedMessage.id;
-    if (typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches) {
-      return initial.list.items[0]?.id;
-    }
-    return undefined;
-  });
-  const [selectedDetail, setSelectedDetail] = useState<MessageDetail | undefined>(
-    initial.selectedMessage,
+  const actorRef = useRef<ReturnType<typeof createActor<ReturnType<typeof createMailClientMachine>>> | undefined>(
+    undefined,
   );
-  const [listLoading, setListLoading] = useState(false);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [forceText, setForceText] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(false);
-  const [pendingG, setPendingG] = useState(false);
+  if (actorRef.current === undefined) {
+    const machine = createMailClientMachine({
+      initial,
+      transport: createBrowserMailTransport(),
+      isDesktop: isDesktopViewport,
+    });
+    actorRef.current = createActor(machine);
+  }
+  const actor = actorRef.current;
+
+  const snap = useSyncExternalStore(
+    useCallback(
+      (onChange) => {
+        const sub = actor.subscribe(onChange);
+        return () => sub.unsubscribe();
+      },
+      [actor],
+    ),
+    () => actor.getSnapshot(),
+  );
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const rowRefs = useRef<Map<number, HTMLElement>>(new Map());
-  const detailCacheRef = useRef<Map<number, MessageDetail>>(
-    initial.selectedMessage ? new Map([[initial.selectedMessage.id, initial.selectedMessage]]) : new Map(),
-  );
-  const lastUndoRef = useRef<LastUndoAction | undefined>(undefined);
-  const pendingGTimerRef = useRef<number | undefined>(undefined);
-  const listReqSeqRef = useRef(0);
-  const detailReqSeqRef = useRef(0);
 
-  const { triage, archive } = useMemo(
-    () => splitNavCategories(categories, activeCategory),
-    [categories, activeCategory],
-  );
-
-  const pulse = useMemo(() => describeInboxPulse(categories), [categories]);
-
-  const emptyState = useMemo(
-    () =>
-      describeEmptyState({
-        activeCategory,
-        query,
-        window: windowVal,
-        categories,
-      }),
-    [activeCategory, query, windowVal, categories],
-  );
-
-  const messageCollection = useMemo(
-    () =>
-      createListCollection<MessageSummary>({
-        items: [...list.items],
-        itemToValue: (item) => String(item.id),
-        itemToString: (item) => item.subject,
-      }),
-    [list.items],
-  );
-
-  const syncUrl = useCallback(
-    (next: {
-      readonly cat: string;
-      readonly q: string;
-      readonly win: RecencyWindow;
-      readonly page: number;
-      readonly m?: number | undefined;
-    }): void => {
+  // Start actor lifecycle and bind emitted URL sync + toast side effects.
+  useEffect(() => {
+    const urlSub = actor.on("urlSync", (ev) => {
       if (typeof window === "undefined") return;
-      const href = buildAppUrl(next);
-      window.history.replaceState(null, "", href);
-    },
-    [],
-  );
-
-  const fetchDetail = useCallback(async (id: number): Promise<void> => {
-    const cached = detailCacheRef.current.get(id);
-    if (cached !== undefined) {
-      setSelectedDetail(cached);
-    }
-    const seq = ++detailReqSeqRef.current;
-    setDetailLoading(true);
-    try {
-      const res = await fetch(`/api/messages/${id}`, {
-        headers: { accept: "application/json" },
-      });
-      if (!res.ok) {
-        if (res.status === 401 || res.redirected) {
-          toaster.error({
-            title: "Session expired",
-            description: "Reload the page to sign back in via Pocket ID.",
-          });
-        }
+      window.history.replaceState(null, "", buildAppUrl(ev));
+    });
+    const toastSub = actor.on("toast", (ev) => {
+      if (ev.level === "error") {
+        toaster.error({ title: ev.title, description: ev.description });
         return;
       }
-      const data = (await res.json()) as MessageDetail;
-      detailCacheRef.current.set(id, data);
-      if (detailReqSeqRef.current === seq) {
-        setSelectedDetail(data);
-      }
-    } catch (err) {
-      toaster.error({
-        title: "Failed to load message",
-        description: err instanceof Error ? err.message : String(err),
+      toaster.create({
+        type: "info",
+        title: ev.title,
+        description: ev.description,
+        action: ev.undo
+          ? {
+            label: "Undo",
+            onClick: () =>
+              actor.send({
+                type: "DISMISS_MESSAGE",
+                id: ev.undo!.id,
+                subject: ev.undo!.subject,
+                dismissed: ev.undo!.dismissed,
+                showUndoToast: false,
+                reloadAfter: true,
+              }),
+          }
+          : undefined,
       });
-    } finally {
-      if (detailReqSeqRef.current === seq) {
-        setDetailLoading(false);
-      }
-    }
-  }, []);
+    });
 
-  // Load initial desktop auto-selected message detail on mount when not preloaded.
-  useEffect(() => {
-    if (selectedId !== undefined && selectedDetail?.id !== selectedId) {
-      void fetchDetail(selectedId);
-    }
-  }, [selectedId, selectedDetail?.id, fetchDetail]);
+    actor.start();
+    return () => {
+      urlSub.unsubscribe();
+      toastSub.unsubscribe();
+      actor.stop();
+    };
+  }, [actor]);
+
+  const ctx = snap.context;
+  const listLoading = snap.matches({ list: "loading" });
+  const detailLoading = snap.matches({ detail: "loading" });
+  const pendingG = snap.matches({ chord: "pendingG" });
+  const helpOpen = snap.matches({ overlay: "help" });
+  const forceText = snap.matches({ viewMode: "text" });
 
   // Keep selected message row visible when moving with Vim motions.
   useEffect(() => {
-    if (selectedId === undefined) return;
-    const el = rowRefs.current.get(selectedId);
+    if (ctx.selectedId === undefined) return;
+    const el = rowRefs.current.get(ctx.selectedId);
     if (el) el.scrollIntoView({ block: "nearest" });
-  }, [selectedId]);
+  }, [ctx.selectedId]);
 
-  const loadList = useCallback(
-    async (params: {
-      readonly cat: string;
-      readonly q: string;
-      readonly win: RecencyWindow;
-      readonly page: number;
-      readonly preserveSelectedId?: number | undefined;
-    }): Promise<void> => {
-      const seq = ++listReqSeqRef.current;
-      setListLoading(true);
-      setActiveCategory(params.cat);
-      setQuery(params.q);
-      setWindowVal(params.win);
-      setPage(params.page);
-
-      const sp = new URLSearchParams();
-      if (params.q.trim()) sp.set("q", params.q.trim());
-      if (params.cat !== "all") sp.set("cat", params.cat);
-      if (params.win !== "all") sp.set("win", params.win);
-      if (params.page > 1) sp.set("page", String(params.page));
-
-      try {
-        const res = await fetch(`/api/messages?${sp.toString()}`, {
-          headers: { accept: "application/json" },
-        });
-        if (!res.ok) {
-          toaster.error({
-            title: res.status === 401 ? "Session expired" : "Failed to load messages",
-            description: res.status === 401
-              ? "Reload the page to sign back in."
-              : `HTTP ${res.status}`,
-          });
-          return;
-        }
-        const data = (await res.json()) as MessagesApiResponse;
-        if (listReqSeqRef.current !== seq) return;
-
-        setIndexReady(data.indexReady);
-        setCategories(data.categories);
-        setList(data.list);
-
-        const isDesktop = typeof window !== "undefined" &&
-          window.matchMedia("(min-width: 1024px)").matches;
-        const nextId = params.preserveSelectedId !== undefined &&
-            data.list.items.some((m) => m.id === params.preserveSelectedId)
-          ? params.preserveSelectedId
-          : isDesktop
-          ? data.list.items[0]?.id
-          : undefined;
-        setSelectedId(nextId);
-        if (nextId === undefined) {
-          setSelectedDetail(undefined);
-        }
-        syncUrl({
-          cat: params.cat,
-          q: params.q,
-          win: params.win,
-          page: data.list.page,
-          m: nextId,
-        });
-      } catch (err) {
-        toaster.error({
-          title: "Network error",
-          description: err instanceof Error ? err.message : String(err),
-        });
-      } finally {
-        if (listReqSeqRef.current === seq) {
-          setListLoading(false);
-        }
-      }
-    },
-    [syncUrl],
-  );
-
-  const selectMessage = useCallback(
-    (id: number | undefined): void => {
-      setSelectedId(id);
-      setForceText(false);
-      if (id === undefined) {
-        setSelectedDetail(undefined);
-      }
-      syncUrl({ cat: activeCategory, q: query, win: windowVal, page, m: id });
-    },
-    [activeCategory, query, windowVal, page, syncUrl],
-  );
-
-  const performDismiss = useCallback(
-    async (
-      targetId: number,
-      targetSubject: string,
-      dismissed: boolean,
-      showUndoToast: boolean,
-    ): Promise<void> => {
-      const nowMs = Date.now();
-      const prevItems = list.items;
-      const prevTotal = list.total;
-      const prevSelectedId = selectedId;
-      const prevCached = detailCacheRef.current.get(targetId);
-
-      const optimistic = applyOptimisticDismiss(prevItems, activeCategory, targetId, dismissed, nowMs);
-      setList((curr) => ({
-        ...curr,
-        items: optimistic.items,
-        total: optimistic.removedFromList ? Math.max(0, curr.total - 1) : curr.total,
-      }));
-      if (optimistic.removedFromList) {
-        const isDesktop = typeof window !== "undefined" &&
-          window.matchMedia("(min-width: 1024px)").matches;
-        const nextId = isDesktop ? optimistic.nextSelectedId : undefined;
-        setSelectedId(nextId);
-        if (nextId === undefined) setSelectedDetail(undefined);
-        syncUrl({ cat: activeCategory, q: query, win: windowVal, page, m: nextId });
-      } else {
-        setSelectedDetail((curr) =>
-          curr && curr.id === targetId ? { ...curr, dismissedAt: dismissed ? nowMs : undefined } : curr
-        );
-      }
-      if (prevCached) {
-        detailCacheRef.current.set(targetId, {
-          ...prevCached,
-          dismissedAt: dismissed ? nowMs : undefined,
-        });
-      }
-
-      try {
-        const sp = windowVal !== "all" ? `?win=${windowVal}` : "";
-        const res = await fetch(`/api/messages/${targetId}/dismiss${sp}`, {
-          method: "POST",
-          headers: { "content-type": "application/json", accept: "application/json" },
-          body: JSON.stringify({ dismissed }),
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-        const data = (await res.json()) as DismissApiResponse;
-        setCategories(data.categories);
-        const cachedAfter = detailCacheRef.current.get(targetId);
-        if (cachedAfter) {
-          detailCacheRef.current.set(targetId, { ...cachedAfter, dismissedAt: data.dismissedAt });
-        }
-        setSelectedDetail((curr) =>
-          curr && curr.id === targetId ? { ...curr, dismissedAt: data.dismissedAt } : curr
-        );
-        lastUndoRef.current = {
-          id: targetId,
-          previousDismissed: !dismissed,
-          subject: targetSubject,
-        };
-
-        if (showUndoToast) {
-          toaster.create({
-            type: "info",
-            title: dismissed ? "Marked Done" : "Restored from Done",
-            description: targetSubject.slice(0, 72),
-            action: {
-              label: "Undo",
-              onClick: () => {
-                void performDismiss(targetId, targetSubject, !dismissed, false).then(() =>
-                  loadList({
-                    cat: activeCategory,
-                    q: query,
-                    win: windowVal,
-                    page,
-                    preserveSelectedId: targetId,
-                  })
-                );
-              },
-            },
-          });
-        }
-      } catch (err) {
-        // Revert optimistic update on failure.
-        setList((curr) => ({ ...curr, items: prevItems, total: prevTotal }));
-        setSelectedId(prevSelectedId);
-        if (prevCached) {
-          detailCacheRef.current.set(targetId, prevCached);
-          setSelectedDetail((curr) => (curr && curr.id === targetId ? prevCached : curr));
-        }
-        toaster.error({
-          title: "Failed to update triage state",
-          description: err instanceof Error ? err.message : String(err),
-        });
-      }
-    },
-    [list.items, list.total, selectedId, activeCategory, windowVal, query, page, loadList, syncUrl],
-  );
-
-  const handleToggleDone = useCallback(
-    (msg: Pick<MessageSummary, "id" | "subject" | "dismissedAt">): void => {
-      const nextDismissed = msg.dismissedAt === undefined;
-      void performDismiss(msg.id, msg.subject, nextDismissed, true);
-    },
-    [performDismiss],
-  );
-
-  // Global Vim keyboard handler.
+  // Capture-phase Vim keyboard handler dispatching exclusively to the XState actor.
   useEffect(() => {
-    const clearPendingG = (): void => {
-      if (pendingGTimerRef.current !== undefined) {
-        window.clearTimeout(pendingGTimerRef.current);
-        pendingGTimerRef.current = undefined;
-      }
-      setPendingG(false);
-    };
-
     const onKeyDown = (e: KeyboardEvent): void => {
+      const current = actor.getSnapshot();
+      const c = current.context;
+      const isPendingG = current.matches({ chord: "pendingG" });
       const res = resolveVimKey({
         key: e.key,
         ctrlKey: e.ctrlKey,
@@ -1090,101 +1658,100 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
         altKey: e.altKey,
         altGraph: typeof e.getModifierState === "function" && e.getModifierState("AltGraph"),
         isEditable: isEditableElement(e.target),
-        hasOpenDialog: helpOpen,
-        pendingG,
+        hasOpenDialog: current.matches({ overlay: "help" }),
+        pendingG: isPendingG,
       });
 
       if (res.nextPendingG) {
         e.preventDefault();
-        setPendingG(true);
-        if (pendingGTimerRef.current !== undefined) window.clearTimeout(pendingGTimerRef.current);
-        pendingGTimerRef.current = window.setTimeout(() => setPendingG(false), 800);
+        e.stopPropagation();
+        actor.send({ type: "START_G" });
         return;
       }
 
-      if (pendingG) clearPendingG();
+      if (isPendingG) actor.send({ type: "CLEAR_CHORD" });
       const cmd = res.command;
       if (cmd === undefined) return;
       e.preventDefault();
       e.stopPropagation();
 
-      const items = list.items;
-      const curIdx = selectedId !== undefined ? items.findIndex((m) => m.id === selectedId) : -1;
+      const items = c.list.items;
+      const curIdx = c.selectedId !== undefined
+        ? items.findIndex((m) => m.id === c.selectedId)
+        : -1;
 
       switch (cmd.type) {
         case "next": {
           if (items.length === 0) break;
-          const nextIdx = curIdx === -1 ? 0 : Math.min(items.length - 1, curIdx + 1);
-          const nextItem = items[nextIdx];
-          if (nextItem) selectMessage(nextItem.id);
+          const nextItem = items[curIdx === -1 ? 0 : Math.min(items.length - 1, curIdx + 1)];
+          if (nextItem) actor.send({ type: "SELECT_MESSAGE", id: nextItem.id });
           break;
         }
         case "prev": {
           if (items.length === 0) break;
-          const prevIdx = curIdx <= 0 ? 0 : curIdx - 1;
-          const prevItem = items[prevIdx];
-          if (prevItem) selectMessage(prevItem.id);
+          const prevItem = items[curIdx <= 0 ? 0 : curIdx - 1];
+          if (prevItem) actor.send({ type: "SELECT_MESSAGE", id: prevItem.id });
           break;
         }
         case "half_page_down": {
           if (items.length === 0) break;
-          const nextIdx = curIdx === -1
+          const idx = curIdx === -1
             ? Math.min(items.length - 1, HALF_PAGE_STEP)
             : Math.min(items.length - 1, curIdx + HALF_PAGE_STEP);
-          const nextItem = items[nextIdx];
-          if (nextItem) selectMessage(nextItem.id);
+          const nextItem = items[idx];
+          if (nextItem) actor.send({ type: "SELECT_MESSAGE", id: nextItem.id });
           break;
         }
         case "half_page_up": {
           if (items.length === 0) break;
-          const prevIdx = curIdx <= 0 ? 0 : Math.max(0, curIdx - HALF_PAGE_STEP);
-          const prevItem = items[prevIdx];
-          if (prevItem) selectMessage(prevItem.id);
+          const prevItem = items[curIdx <= 0 ? 0 : Math.max(0, curIdx - HALF_PAGE_STEP)];
+          if (prevItem) actor.send({ type: "SELECT_MESSAGE", id: prevItem.id });
           break;
         }
         case "first": {
           const firstItem = items[0];
-          if (firstItem) selectMessage(firstItem.id);
+          if (firstItem) actor.send({ type: "SELECT_MESSAGE", id: firstItem.id });
           break;
         }
         case "last": {
           const lastItem = items[items.length - 1];
-          if (lastItem) selectMessage(lastItem.id);
+          if (lastItem) actor.send({ type: "SELECT_MESSAGE", id: lastItem.id });
           break;
         }
         case "next_page": {
-          if (page < list.totalPages) {
-            void loadList({ cat: activeCategory, q: query, win: windowVal, page: page + 1 });
+          if (c.page < c.list.totalPages) {
+            actor.send({
+              type: "LOAD_LIST",
+              cat: c.activeCategory,
+              q: c.query,
+              win: c.window,
+              page: c.page + 1,
+            });
           }
           break;
         }
         case "prev_page": {
-          if (page > 1) {
-            void loadList({ cat: activeCategory, q: query, win: windowVal, page: page - 1 });
+          if (c.page > 1) {
+            actor.send({
+              type: "LOAD_LIST",
+              cat: c.activeCategory,
+              q: c.query,
+              win: c.window,
+              page: c.page - 1,
+            });
           }
           break;
         }
         case "toggle_done": {
-          const target = selectedDetail ?? (curIdx >= 0 ? items[curIdx] : undefined);
-          if (target) handleToggleDone(target);
+          actor.send({ type: "TOGGLE_DONE_SELECTED" });
           break;
         }
         case "undo_last": {
-          const last = lastUndoRef.current;
-          if (!last) break;
-          void performDismiss(last.id, last.subject, last.previousDismissed, false).then(() =>
-            loadList({
-              cat: activeCategory,
-              q: query,
-              win: windowVal,
-              page,
-              preserveSelectedId: last.id,
-            })
-          );
+          actor.send({ type: "UNDO_LAST" });
           break;
         }
         case "toggle_view_mode": {
-          if (selectedDetail?.hasHtml) setForceText((v) => !v);
+          actor.send({ type: "TOGGLE_VIEW_MODE" });
           break;
         }
         case "focus_search": {
@@ -1193,22 +1760,36 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
           break;
         }
         case "goto_tab": {
-          void loadList({ cat: cmd.tab, q: query, win: windowVal, page: 1 });
+          actor.send({
+            type: "LOAD_LIST",
+            cat: cmd.tab,
+            q: c.query,
+            win: c.window,
+            page: 1,
+          });
           break;
         }
         case "set_window": {
-          void loadList({ cat: activeCategory, q: query, win: cmd.window, page: 1 });
+          actor.send({
+            type: "LOAD_LIST",
+            cat: c.activeCategory,
+            q: c.query,
+            win: cmd.window,
+            page: 1,
+          });
           break;
         }
         case "toggle_help": {
-          setHelpOpen((v) => !v);
+          actor.send({ type: "TOGGLE_HELP" });
           break;
         }
         case "escape": {
           if (document.activeElement instanceof HTMLElement && isEditableElement(document.activeElement)) {
             document.activeElement.blur();
-          } else if (selectedId !== undefined) {
-            selectMessage(undefined);
+          } else if (current.matches({ overlay: "help" })) {
+            actor.send({ type: "ESCAPE" });
+          } else if (c.selectedId !== undefined) {
+            actor.send({ type: "CLEAR_SELECTION" });
           }
           break;
         }
@@ -1216,36 +1797,47 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
     };
 
     window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown, true);
-      if (pendingGTimerRef.current !== undefined) {
-        window.clearTimeout(pendingGTimerRef.current);
-      }
-    };
-  }, [
-    helpOpen,
-    pendingG,
-    list.items,
-    list.totalPages,
-    selectedId,
-    selectedDetail,
-    page,
-    activeCategory,
-    query,
-    windowVal,
-    selectMessage,
-    loadList,
-    handleToggleDone,
-    performDismiss,
-  ]);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [actor]);
+
+  const { triage, archive } = useMemo(
+    () => splitNavCategories(ctx.categories, ctx.activeCategory),
+    [ctx.categories, ctx.activeCategory],
+  );
+  const pulse = useMemo(() => describeInboxPulse(ctx.categories), [ctx.categories]);
+  const emptyState = useMemo(
+    () =>
+      describeEmptyState({
+        activeCategory: ctx.activeCategory,
+        query: ctx.query,
+        window: ctx.window,
+        categories: ctx.categories,
+      }),
+    [ctx.activeCategory, ctx.query, ctx.window, ctx.categories],
+  );
+  const messageCollection = useMemo(
+    () =>
+      createListCollection<MessageSummary>({
+        items: [...ctx.list.items],
+        itemToValue: (item) => String(item.id),
+        itemToString: (item) => item.subject,
+      }),
+    [ctx.list.items],
+  );
 
   const onSearchSubmit = (e: FormEvent): void => {
     e.preventDefault();
     searchInputRef.current?.blur();
-    void loadList({ cat: activeCategory, q: searchDraft, win: windowVal, page: 1 });
+    actor.send({
+      type: "LOAD_LIST",
+      cat: ctx.activeCategory,
+      q: ctx.searchDraft,
+      win: ctx.window,
+      page: 1,
+    });
   };
 
-  const mobileShowingDetail = selectedId !== undefined;
+  const mobileShowingDetail = ctx.selectedId !== undefined;
 
   return (
     <>
@@ -1256,8 +1848,13 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
               href="/"
               onClick={(e) => {
                 e.preventDefault();
-                setSearchDraft("");
-                void loadList({ cat: "all", q: "", win: "all", page: 1 });
+                actor.send({
+                  type: "LOAD_LIST",
+                  cat: "all",
+                  q: "",
+                  win: "all",
+                  page: 1,
+                });
               }}
               className="text-2xl font-semibold tracking-tight no-underline text-inherit"
             >
@@ -1271,12 +1868,18 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
               )
               : listLoading
               ? <span className="font-mono text-xs opacity-60">loading…</span>
-              : indexReady
+              : ctx.indexReady
               ? (
                 <button
                   type="button"
                   onClick={() =>
-                    void loadList({ cat: pulse.targetTab, q: "", win: windowVal, page: 1 })}
+                    actor.send({
+                      type: "LOAD_LIST",
+                      cat: pulse.targetTab,
+                      q: "",
+                      win: ctx.window,
+                      page: 1,
+                    })}
                   className={
                     pulse.tone === "urgent"
                       ? `${TW_PILL_URGENT} cursor-pointer`
@@ -1296,8 +1899,8 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
               <Field.Input
                 ref={searchInputRef}
                 type="search"
-                value={searchDraft}
-                onChange={(e) => setSearchDraft(e.target.value)}
+                value={ctx.searchDraft}
+                onChange={(e) => actor.send({ type: "SET_SEARCH_DRAFT", value: e.target.value })}
                 placeholder="Find an invoice, flight, or sender… (/)"
                 className="flex-1 min-h-10 lg:min-h-8 px-3 py-1.5 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm"
               />
@@ -1306,7 +1909,10 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
           </form>
 
           <div className="font-mono text-xs opacity-75 flex items-center gap-3">
-            <Dialog.Root open={helpOpen} onOpenChange={(d) => setHelpOpen(d.open)}>
+            <Dialog.Root
+              open={helpOpen}
+              onOpenChange={(d) => actor.send({ type: "SET_HELP", open: d.open })}
+            >
               <Dialog.Trigger
                 className="hidden lg:inline-flex items-center justify-center px-2 py-1 rounded border border-neutral-300 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
                 title="Keyboard shortcuts (?)"
@@ -1344,7 +1950,7 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
           </div>
         </header>
 
-        {!indexReady
+        {!ctx.indexReady
           ? (
             <div className={TW_CARD}>
               <p className="text-sm m-0">
@@ -1364,13 +1970,14 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
                     {triage.length > 0
                       ? (
                         <Tabs.Root
-                          value={isTriageTab(activeCategory) ? activeCategory : ""}
+                          value={isTriageTab(ctx.activeCategory) ? ctx.activeCategory : ""}
                           onValueChange={(details) => {
                             if (details.value) {
-                              void loadList({
+                              actor.send({
+                                type: "LOAD_LIST",
                                 cat: details.value,
-                                q: query,
-                                win: windowVal,
+                                q: ctx.query,
+                                win: ctx.window,
                                 page: 1,
                               });
                             }
@@ -1390,12 +1997,13 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
                   </div>
 
                   <SegmentGroup.Root
-                    value={windowVal}
+                    value={ctx.window}
                     onValueChange={(details) => {
                       if (details.value === "7d" || details.value === "30d" || details.value === "all") {
-                        void loadList({
-                          cat: activeCategory,
-                          q: query,
+                        actor.send({
+                          type: "LOAD_LIST",
+                          cat: ctx.activeCategory,
+                          q: ctx.query,
                           win: details.value,
                           page: 1,
                         });
@@ -1422,13 +2030,14 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
                     Archive
                   </span>
                   <Tabs.Root
-                    value={!isTriageTab(activeCategory) ? activeCategory : ""}
+                    value={!isTriageTab(ctx.activeCategory) ? ctx.activeCategory : ""}
                     onValueChange={(details) => {
                       if (details.value) {
-                        void loadList({
+                        actor.send({
+                          type: "LOAD_LIST",
                           cat: details.value,
-                          q: query,
-                          win: windowVal,
+                          q: ctx.query,
+                          win: ctx.window,
                           page: 1,
                         });
                       }
@@ -1450,14 +2059,14 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
                 <section className={mobileShowingDetail ? "hidden lg:grid gap-3 min-w-0" : "grid gap-3 min-w-0"}>
                   <div className="flex justify-between items-center font-mono text-xs opacity-65">
                     <span>
-                      {list.total} message{list.total === 1 ? "" : "s"}
+                      {ctx.list.total} message{ctx.list.total === 1 ? "" : "s"}
                     </span>
                     <span>
-                      page {list.page} / {list.totalPages}
+                      page {ctx.list.page} / {ctx.list.totalPages}
                     </span>
                   </div>
 
-                  {list.items.length === 0
+                  {ctx.list.items.length === 0
                     ? (
                       <div className={TW_CARD}>
                         <p className="text-sm font-medium m-0">{emptyState.headline}</p>
@@ -1471,35 +2080,38 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
                                 onClick={() => {
                                   switch (emptyState.actionKind) {
                                     case "clear_search":
-                                      setSearchDraft("");
-                                      void loadList({
-                                        cat: activeCategory,
+                                      actor.send({
+                                        type: "LOAD_LIST",
+                                        cat: ctx.activeCategory,
                                         q: "",
-                                        win: windowVal,
+                                        win: ctx.window,
                                         page: 1,
                                       });
                                       break;
                                     case "all_time":
-                                      void loadList({
-                                        cat: activeCategory,
-                                        q: query,
+                                      actor.send({
+                                        type: "LOAD_LIST",
+                                        cat: ctx.activeCategory,
+                                        q: ctx.query,
                                         win: "all",
                                         page: 1,
                                       });
                                       break;
                                     case "goto_action":
-                                      void loadList({
+                                      actor.send({
+                                        type: "LOAD_LIST",
                                         cat: "action",
-                                        q: query,
-                                        win: windowVal,
+                                        q: ctx.query,
+                                        win: ctx.window,
                                         page: 1,
                                       });
                                       break;
                                     case "goto_all":
-                                      void loadList({
+                                      actor.send({
+                                        type: "LOAD_LIST",
                                         cat: "all",
-                                        q: query,
-                                        win: windowVal,
+                                        q: ctx.query,
+                                        win: ctx.window,
                                         page: 1,
                                       });
                                       break;
@@ -1523,16 +2135,16 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
                             <Listbox.Root
                               className="w-full min-w-0"
                               collection={messageCollection}
-                              value={selectedId !== undefined ? [String(selectedId)] : []}
+                              value={ctx.selectedId !== undefined ? [String(ctx.selectedId)] : []}
                               onValueChange={(details) => {
                                 const first = details.value[0];
-                                if (first) selectMessage(Number(first));
+                                if (first) actor.send({ type: "SELECT_MESSAGE", id: Number(first) });
                               }}
                               deselectable={false}
                             >
                               <Listbox.Content className="w-full min-w-0 divide-y divide-neutral-200/70 dark:divide-neutral-800/80 outline-none">
                                 {messageCollection.items.map((msg) => {
-                                  const rowTag = describeRowTag(msg, activeCategory);
+                                  const rowTag = describeRowTag(msg, ctx.activeCategory);
                                   const dotClass = msg.dismissedAt !== undefined
                                     ? "bg-emerald-500/80"
                                     : msg.urgency === "high"
@@ -1613,18 +2225,19 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
                       </ScrollArea.Root>
                     )}
 
-                  {list.totalPages > 1
+                  {ctx.list.totalPages > 1
                     ? (
                       <Pagination.Root
-                        count={list.total}
-                        pageSize={list.pageSize}
-                        page={list.page}
+                        count={ctx.list.total}
+                        pageSize={ctx.list.pageSize}
+                        page={ctx.list.page}
                         siblingCount={1}
                         onPageChange={(details) =>
-                          void loadList({
-                            cat: activeCategory,
-                            q: query,
-                            win: windowVal,
+                          actor.send({
+                            type: "LOAD_LIST",
+                            cat: ctx.activeCategory,
+                            q: ctx.query,
+                            win: ctx.window,
                             page: details.page,
                           })}
                         className="flex flex-wrap items-center justify-between gap-2 text-sm"
@@ -1668,13 +2281,20 @@ const MailApp = ({ initial }: { readonly initial: MailInitialPayload }): JSX.Ele
 
                 <section className={mobileShowingDetail ? "block min-w-0" : "hidden lg:block min-w-0"}>
                   <MessageReaderPane
-                    msg={selectedDetail}
+                    msg={ctx.selectedDetail}
                     loading={detailLoading}
-                    listEmpty={list.items.length === 0}
+                    listEmpty={ctx.list.items.length === 0}
                     forceText={forceText}
-                    onToggleViewMode={() => setForceText((v) => !v)}
-                    onToggleDone={handleToggleDone}
-                    onBackMobile={() => selectMessage(undefined)}
+                    onToggleViewMode={() => actor.send({ type: "TOGGLE_VIEW_MODE" })}
+                    onToggleDone={(msg) =>
+                      actor.send({
+                        type: "DISMISS_MESSAGE",
+                        id: msg.id,
+                        subject: msg.subject,
+                        dismissed: msg.dismissedAt === undefined,
+                        showUndoToast: true,
+                      })}
+                    onBackMobile={() => actor.send({ type: "CLEAR_SELECTION" })}
                   />
                 </section>
               </div>
