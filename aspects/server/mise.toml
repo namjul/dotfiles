@@ -353,7 +353,7 @@ lines=$2
 since=$3
 follow=${4:-1}
 
-# systemd: a unit named after the aspect (caddy, proxy, backup, …)
+# systemd: a unit named after the aspect (caddy, mail, backup, …)
 unit=''
 systemctl cat --quiet "$aspect.service" >/dev/null 2>&1 && unit="$aspect.service"
 

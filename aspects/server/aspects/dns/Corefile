@@ -6,7 +6,6 @@
 		{{ vars.DNS_SERVER_IP }} ca.{{ vars.DNS_DOMAIN }}
 		{{ vars.DNS_SERVER_IP }} anki.{{ vars.DNS_DOMAIN }}
 		{{ vars.DNS_SERVER_IP }} budget.{{ vars.DNS_DOMAIN }}
-		{{ vars.DNS_SERVER_IP }} proxy.{{ vars.DNS_DOMAIN }}
 		{{ vars.DNS_SERVER_IP }} sync.{{ vars.DNS_DOMAIN }}
 		{{ vars.DNS_SERVER_IP }} health.{{ vars.DNS_DOMAIN }}
 		{{ vars.DNS_SERVER_IP }} nogon.{{ vars.DNS_DOMAIN }}

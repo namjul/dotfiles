@@ -56,9 +56,6 @@ pages:
                   - title: "pocketid"
                     url: "https://auth.homelab.xyz/"
                     same-tab: true
-                  - title: "proxy"
-                    url: "https://proxy.homelab.xyz/"
-                    same-tab: true
                   - title: "renovate"
                     url: "https://renovate.homelab.xyz/"
                     same-tab: true

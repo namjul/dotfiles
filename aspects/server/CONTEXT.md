@@ -44,7 +44,6 @@ Deploy is bootstrap-only from the laptop via `mise run converge` (`mise bootstra
 | `actualbudget` | Actual Budget | `aspects/actualbudget/CONTEXT.md` |
 | `syncthing` | Tailnet-only Syncthing hub | `aspects/syncthing/CONTEXT.md` |
 | `dns` | CoreDNS private resolver | `aspects/dns/CONTEXT.md` |
-| `proxy` | CORS proxy for tailnet browser consumers | `aspects/proxy/CONTEXT.md` |
 | `health` | Gatus uptime probes | `aspects/health/CONTEXT.md` |
 | `nogon` | Private search (Nogon) | `aspects/nogon/CONTEXT.md` |
 | `silverbullet` | Notes / PKM (SilverBullet) | `aspects/silverbullet/CONTEXT.md` |
