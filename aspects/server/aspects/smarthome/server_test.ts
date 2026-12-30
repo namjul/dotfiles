@@ -10,10 +10,12 @@ import {
   createDialogMachine,
   dedupePresets,
   extractMachineContextFields,
+  extractMachineEventActions,
   formatControlShortLabel,
   formatCouplingBadge,
   formatHeaderStatus,
   formatSliderValue,
+  formatTrajectoryStateBadge,
   groupCouplingsByDevice,
   type InitialPayload,
   inspectorDialogMachine,
@@ -25,6 +27,7 @@ import {
   shouldShowSyncBadge,
   sliderMachine,
   streamMachine,
+  summarizeTrajectory,
   summarizeTransitions,
   tokenizeName,
 } from "./client.tsx";
@@ -1300,4 +1303,242 @@ Deno.test("Client controller enforces monotonic snapshots, control display, slid
   assertEquals(parseContextFieldInput(clientFields[3]!, "study"), { ok: true, value: "study" }, "parses enum string input");
   assertEquals(parseContextFieldInput(clientFields[3]!, "invalid").ok, false, "rejects invalid enum string");
   assertEquals(parseContextScalar(clientFields[0]!, "45"), { ok: true, value: 45 }, "server parseContextScalar parses integer string");
+
+  const eventSchemaDef = {
+    id: "remote",
+    initial: "both",
+    schemas: {
+      events: {
+        "ui:toggle": { title: "Toggle" },
+        "ui:focus": { title: "Focus" },
+        "ui:relax": {},
+        "ui:set": { title: "Ignored reserved" },
+        "ui:unhandled": { title: "Ignored unhandled" },
+        "mqtt:remote": { title: "Ignored non-ui" },
+      },
+    },
+    states: {
+      both: {
+        on: {
+          "ui:toggle": { actions: [] },
+          "ui:focus": { actions: [] },
+          "ui:relax": { actions: [] },
+          "ui:set": { context: {} },
+        },
+      },
+    },
+  };
+  assertEquals(
+    extractMachineEventActions(eventSchemaDef),
+    [
+      { type: "ui:toggle", label: "Toggle" },
+      { type: "ui:focus", label: "Focus" },
+      { type: "ui:relax", label: "Relax" },
+    ],
+    "extracts handled non-reserved ui:* events from schemas.events with title fallback",
+  );
+
+  // Trajectory readability summaries (devices, phases, time guards, dynamic delays, publish effects, plumbing filter)
+  const testWorld = { minute: 1000, sunsetMinute: 972, time: "16:40", sunset: "16:12", timeZone: "Europe/Vienna" };
+  assertEquals(
+    formatTrajectoryStateBadge({ enabled: true, stateLabel: "enabled.ramping" }),
+    "ramping",
+    "strips enabled. prefix for active trajectory badge",
+  );
+  assertEquals(
+    formatTrajectoryStateBadge({ enabled: false, stateLabel: "disabled" }),
+    "disabled",
+    "keeps disabled badge when trajectory is off",
+  );
+
+  const eveningSummary = summarizeTrajectory(
+    {
+      id: "apartment_evening",
+      initial: "enabled",
+      states: {
+        disabled: { on: { "ui:enable": { target: "enabled" } } },
+        enabled: {
+          initial: "deciding",
+          on: { "ui:disable": { target: "disabled" }, "ui:set": { context: {} } },
+          states: {
+            deciding: {
+              always: [
+                { guard: { "@expr": "world.minute >= world.sunsetMinute && world.minute < 1320" }, target: "ramping" },
+                { guard: { "@expr": "world.minute >= 1380 || world.minute < 420" }, target: "late_night" },
+                { target: "day" },
+              ],
+            },
+            day: {
+              on: {
+                "world:tick": { guard: { "@expr": "event.minute >= event.sunsetMinute && event.minute < 1320" }, target: "ramping" },
+              },
+            },
+            ramping: {
+              entry: [
+                {
+                  type: "publish",
+                  params: {
+                    device: "studio_light_ceiling",
+                    onlyWhenOn: true,
+                    property: "color_temp",
+                    value: { "@expr": "ramp(250, 454, world.sunsetMinute, 1320)" },
+                  },
+                },
+                {
+                  type: "publish",
+                  params: {
+                    device: "main_light_ceiling_east",
+                    onlyWhenOn: true,
+                    property: "color_temp",
+                    value: { "@expr": "ramp(250, 454, world.sunsetMinute, 1320)" },
+                  },
+                },
+              ],
+            },
+            late_night: {
+              entry: [
+                {
+                  type: "publish",
+                  params: {
+                    device: "studio_light_ceiling",
+                    onlyWhenOn: true,
+                    payload: {
+                      color_temp: 454,
+                      brightness: {
+                        "@expr":
+                          '("studio_light_ceiling" in devices && devices.studio_light_ceiling.brightness < context.lateNightMaxBrightness) ? devices.studio_light_ceiling.brightness : context.lateNightMaxBrightness',
+                      },
+                      transition: 15,
+                    },
+                  },
+                },
+              ],
+              on: {
+                "world:tick": { guard: { "@expr": "event.minute >= 420 && event.minute < event.sunsetMinute" }, target: "day" },
+              },
+            },
+          },
+        },
+      },
+    },
+    { enabled: "ramping" },
+    { lateNightMaxBrightness: 50 },
+    testWorld,
+  );
+  assertEquals(
+    eveningSummary.devices,
+    ["studio_light_ceiling", "main_light_ceiling_east"],
+    "collects unique publish target devices",
+  );
+  assertEquals(
+    eveningSummary.phases,
+    [
+      { name: "day", active: false, window: "07:00–sunset (16:12)", effects: [] },
+      { name: "ramping", active: true, window: "sunset (16:12)–22:00", effects: ["color_temp 250 -> 454 (when on)"] },
+      { name: "late_night", active: false, window: "23:00–07:00", effects: ["color_temp 454 · brightness <= 50 (when on)"] },
+    ],
+    "hides deciding router, deduplicates identical device effects, formats time windows and cap expressions",
+  );
+
+  const sunsetSummary = summarizeTrajectory(
+    {
+      id: "main_ceiling_sunset_effect",
+      initial: "enabled",
+      states: {
+        disabled: { on: { "ui:enable": { target: "enabled" } } },
+        enabled: {
+          initial: "deciding",
+          states: {
+            deciding: {
+              always: [
+                { guard: { "@expr": "world.minute < world.sunsetMinute" }, target: "before_sunset" },
+                { target: "after_sunset" },
+              ],
+            },
+            before_sunset: {
+              on: {
+                "world:tick": {
+                  guard: { "@expr": "event.minute >= event.sunsetMinute" },
+                  target: "after_sunset",
+                  actions: [
+                    { type: "publish", params: { device: "main_light_ceiling_east", payload: { state: "ON" } } },
+                    { type: "publish", params: { device: "main_light_ceiling_east", property: "effect", value: { "@expr": "context.effect" } } },
+                  ],
+                },
+              },
+            },
+            after_sunset: {
+              on: {
+                "world:tick": { guard: { "@expr": "event.minute < world.sunsetMinute" }, target: "before_sunset" },
+              },
+            },
+          },
+        },
+      },
+    },
+    { enabled: "before_sunset" },
+    { effect: "breathe" },
+    testWorld,
+  );
+  assertEquals(
+    sunsetSummary.phases,
+    [
+      { name: "before_sunset", active: true, window: "before sunset (16:12)", effects: ["at sunset (16:12): state ON · effect breathe"] },
+      { name: "after_sunset", active: false, window: "from sunset (16:12)", effects: [] },
+    ],
+    "summarizes sunset transition actions and guards",
+  );
+
+  const pomoSummary = summarizeTrajectory(
+    {
+      id: "main_ceiling_pomodoro",
+      delays: {
+        focusDelay: { duration: { "@expr": "context.focusMinutes * 60000" } },
+        breakDelay: { duration: { "@expr": "context.breakMinutes * 60000" } },
+      },
+      initial: "disabled",
+      states: {
+        disabled: { on: { "ui:enable": { target: "enabled" } } },
+        enabled: {
+          initial: "focus",
+          states: {
+            focus: {
+              entry: [{ type: "publish", params: { device: "main_light_ceiling_east", payload: { state: "ON", color_temp: 250 } } }],
+              after: { focusDelay: { target: "break" } },
+            },
+            break: {
+              entry: [{ type: "publish", params: { device: "main_light_ceiling_east", payload: { state: "ON", color_temp: 454 } } }],
+              after: { breakDelay: { target: "focus" } },
+            },
+          },
+        },
+      },
+    },
+    "disabled",
+    { focusMinutes: 25, breakMinutes: 5 },
+    testWorld,
+  );
+  assertEquals(
+    pomoSummary.phases,
+    [
+      { name: "focus", active: false, window: "25m -> break", effects: ["state ON · color_temp 250"] },
+      { name: "break", active: false, window: "5m -> focus", effects: ["state ON · color_temp 454"] },
+    ],
+    "resolves dynamic delay durations from context",
+  );
+
+  assertEquals(
+    summarizeTransitions(
+      {
+        on: {
+          "ui:disable": { target: "disabled" },
+          "ui:set": { context: {} },
+          "world:tick": { target: "evening" },
+        },
+      },
+      { hideUiPlumbing: true },
+    ),
+    ["world:tick -> evening"],
+    "filters ui:* plumbing transitions when hideUiPlumbing is enabled",
+  );
 });

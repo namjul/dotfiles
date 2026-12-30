@@ -32,6 +32,7 @@ import type {
   MachineKind,
   MachineView,
   Suggestion,
+  WorldClock,
 } from "./server.ts";
 
 // ============================================================================
@@ -550,6 +551,32 @@ export const extractMachineContextFields = (definition: StateNodeJSON & { readon
   return fields;
 };
 
+export interface EventActionSchema {
+  readonly type: string;
+  readonly label: string;
+}
+
+const RESERVED_UI_EVENTS: ReadonlySet<string> = new Set(["ui:set", "ui:enable", "ui:disable"]);
+
+export const extractMachineEventActions = (
+  definition: StateNodeJSON & { readonly schemas?: unknown },
+): ReadonlyArray<EventActionSchema> => {
+  const schemas = isPlainRecord(definition.schemas) ? definition.schemas : undefined;
+  const events = schemas !== undefined && isPlainRecord(schemas.events) ? schemas.events : undefined;
+  if (events === undefined) return [];
+
+  const actions: EventActionSchema[] = [];
+  for (const [eventType, rawDef] of Object.entries(events)) {
+    if (!eventType.startsWith("ui:") || RESERVED_UI_EVENTS.has(eventType)) continue;
+    if (!machineAcceptsEvent(definition, eventType)) continue;
+    const title = isPlainRecord(rawDef) && typeof rawDef.title === "string" && rawDef.title.trim().length > 0
+      ? rawDef.title.trim()
+      : humanizeDeviceName(eventType.slice(3));
+    actions.push({ type: eventType, label: title });
+  }
+  return actions;
+};
+
 export const machineAcceptsEvent = (node: StateNodeJSON, eventType: string): boolean => {
   if (isPlainRecord(node.on) && eventType in node.on) return true;
   if (isPlainRecord(node.states)) {
@@ -617,9 +644,16 @@ export const parseContextFieldInput = (
   }
 };
 
-export const summarizeTransitions = (node: StateNodeJSON): ReadonlyArray<string> => {
+const UI_PLUMBING_EVENTS = new Set(["ui:enable", "ui:disable", "ui:toggle", "ui:set"]);
+
+export const summarizeTransitions = (
+  node: StateNodeJSON,
+  options?: { readonly hideUiPlumbing?: boolean },
+): ReadonlyArray<string> => {
+  const hideUiPlumbing = options?.hideUiPlumbing === true;
   const lines: string[] = [];
   const add = (event: string, rawCfg: unknown): void => {
+    if (hideUiPlumbing && UI_PLUMBING_EVENTS.has(event)) return;
     for (const item of Array.isArray(rawCfg) ? rawCfg : [rawCfg]) {
       if (typeof item === "string") {
         lines.push(`${event} -> ${item}`);
@@ -641,6 +675,307 @@ export const summarizeTransitions = (node: StateNodeJSON): ReadonlyArray<string>
   }
   if (node.always !== undefined) add("always", node.always);
   return Array.from(new Set(lines));
+};
+
+export interface TrajectoryPhaseSummary {
+  readonly name: string;
+  readonly active: boolean;
+  readonly window: string;
+  readonly effects: ReadonlyArray<string>;
+}
+
+export interface TrajectorySummary {
+  readonly devices: ReadonlyArray<string>;
+  readonly phases: ReadonlyArray<TrajectoryPhaseSummary>;
+  readonly phaseContainer: StateNodeJSON;
+  readonly phaseActiveValue: unknown;
+}
+
+export const formatTrajectoryStateBadge = (
+  machine: Pick<MachineView, "enabled" | "stateLabel">,
+): string => {
+  if (machine.enabled === false) return "disabled";
+  if (machine.stateLabel.startsWith("enabled.")) return machine.stateLabel.slice("enabled.".length);
+  return machine.stateLabel;
+};
+
+const formatMinuteOfDay = (minutes: number): string => {
+  const clamped = ((minutes % 1440) + 1440) % 1440;
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+};
+
+const formatTimeBound = (token: string, world?: WorldClock): string => {
+  if (token === "SUNSET") {
+    return world?.sunset ? `sunset (${world.sunset})` : "sunset";
+  }
+  const n = Number(token);
+  return Number.isFinite(n) ? formatMinuteOfDay(n) : token;
+};
+
+const formatTimeGuard = (expr: string, world?: WorldClock): string => {
+  const norm = expr
+    .trim()
+    .replace(/\b(?:world|event)\.minute\b/g, "M")
+    .replace(/\b(?:world|event)\.sunsetMinute\b/g, "SUNSET")
+    .replace(/\s+/g, " ");
+  const rangeMatch = norm.match(/^M\s*>=?\s*(SUNSET|\d+)\s*(?:&&|\|\|)\s*M\s*<=?\s*(SUNSET|\d+)$/);
+  if (rangeMatch) {
+    return `${formatTimeBound(rangeMatch[1]!, world)}–${formatTimeBound(rangeMatch[2]!, world)}`;
+  }
+  const fromMatch = norm.match(/^M\s*>=?\s*(SUNSET|\d+)$/);
+  if (fromMatch) return `from ${formatTimeBound(fromMatch[1]!, world)}`;
+  const beforeMatch = norm.match(/^M\s*<=?\s*(SUNSET|\d+)$/);
+  if (beforeMatch) return `before ${formatTimeBound(beforeMatch[1]!, world)}`;
+  return expr;
+};
+
+const formatDurationMs = (ms: number): string => {
+  if (ms < 60_000) return `${Math.round(ms / 1000)}s`;
+  const totalMin = Math.round(ms / 60_000);
+  if (totalMin < 60) return `${totalMin}m`;
+  const hours = Math.floor(totalMin / 60);
+  const remMin = totalMin % 60;
+  return remMin === 0 ? `${hours}h` : `${hours}h ${remMin}m`;
+};
+
+const resolveDelayLabel = (
+  delayKey: string,
+  delays: Readonly<Record<string, unknown>> | undefined,
+  context: Readonly<Record<string, unknown>> | undefined,
+): string => {
+  if (/^\d+$/.test(delayKey)) return formatDurationMs(Number(delayKey));
+  const raw = delays?.[delayKey];
+  if (typeof raw === "number" && Number.isFinite(raw)) return formatDurationMs(raw);
+  if (isPlainRecord(raw)) {
+    const dur = raw.duration;
+    if (typeof dur === "number" && Number.isFinite(dur)) return formatDurationMs(dur);
+    if (isPlainRecord(dur) && typeof dur["@expr"] === "string") {
+      const expr = dur["@expr"].trim();
+      const mulMatch = expr.match(/^context\.([A-Za-z0-9_]+)\s*\*\s*(\d+)$/);
+      if (mulMatch) {
+        const val = context?.[mulMatch[1]!];
+        if (typeof val === "number" && Number.isFinite(val)) {
+          return formatDurationMs(val * Number(mulMatch[2]!));
+        }
+      }
+      const refMatch = expr.match(/^context\.([A-Za-z0-9_]+)$/);
+      if (refMatch) {
+        const val = context?.[refMatch[1]!];
+        if (typeof val === "number" && Number.isFinite(val)) return formatDurationMs(val);
+      }
+    }
+  }
+  return delayKey;
+};
+
+const formatExprValue = (
+  expr: string,
+  context: Readonly<Record<string, unknown>> | undefined,
+): string => {
+  const trimmed = expr.trim();
+  const rampMatch = trimmed.match(/^ramp\(\s*([^,]+?)\s*,\s*([^,]+?)\s*,/);
+  if (rampMatch) return `${rampMatch[1]!} -> ${rampMatch[2]!}`;
+  const capMatch = trimmed.match(/<\s*context\.([A-Za-z0-9_]+)\)?\s*\?[^:]+:\s*context\.([A-Za-z0-9_]+)/);
+  if (capMatch && capMatch[1] === capMatch[2]) {
+    const val = context?.[capMatch[1]!];
+    return `<= ${val !== undefined ? String(val) : capMatch[1]!}`;
+  }
+  const ctxMatch = trimmed.match(/^context\.([A-Za-z0-9_]+)$/);
+  if (ctxMatch) {
+    const val = context?.[ctxMatch[1]!];
+    return val !== undefined ? String(val) : ctxMatch[1]!;
+  }
+  return "(expr)";
+};
+
+const formatScalarOrExpr = (
+  value: unknown,
+  context: Readonly<Record<string, unknown>> | undefined,
+): string => {
+  if (isPlainRecord(value) && typeof value["@expr"] === "string") {
+    return formatExprValue(value["@expr"], context);
+  }
+  return String(value);
+};
+
+const summarizePublishEffects = (
+  rawActions: unknown,
+  context: Readonly<Record<string, unknown>> | undefined,
+): ReadonlyArray<string> => {
+  const actions = Array.isArray(rawActions) ? rawActions : rawActions ? [rawActions] : [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const push = (text: string): void => {
+    if (!seen.has(text)) {
+      seen.add(text);
+      out.push(text);
+    }
+  };
+  for (const action of actions) {
+    if (!isPlainRecord(action) || action.type !== "publish" || !isPlainRecord(action.params)) continue;
+    const params = action.params;
+    const suffix = params.onlyWhenOn === true ? " (when on)" : "";
+    if (typeof params.property === "string" && params.value !== undefined) {
+      push(`${params.property} ${formatScalarOrExpr(params.value, context)}${suffix}`);
+    } else if (isPlainRecord(params.payload)) {
+      const parts: string[] = [];
+      for (const [k, v] of Object.entries(params.payload)) {
+        if (k === "transition") continue;
+        parts.push(`${k} ${formatScalarOrExpr(v, context)}`);
+      }
+      if (parts.length > 0) push(`${parts.join(" · ")}${suffix}`);
+    }
+  }
+  return out;
+};
+
+const extractGuardExpr = (item: Record<string, unknown>): string | undefined => {
+  if (isPlainRecord(item.guard) && typeof item.guard["@expr"] === "string") {
+    return item.guard["@expr"];
+  }
+  return undefined;
+};
+
+const collectPublishDevices = (node: StateNodeJSON, out: Set<string>): void => {
+  const visitActions = (raw: unknown): void => {
+    const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+    for (const a of list) {
+      if (isPlainRecord(a) && a.type === "publish" && isPlainRecord(a.params) && typeof a.params.device === "string") {
+        out.add(a.params.device);
+      }
+    }
+  };
+  const visitTransitions = (raw: unknown): void => {
+    for (const item of Array.isArray(raw) ? raw : [raw]) {
+      if (isPlainRecord(item)) visitActions(item.actions);
+    }
+  };
+  visitActions(node.entry);
+  visitActions(node.exit);
+  if (node.always !== undefined) visitTransitions(node.always);
+  if (isPlainRecord(node.on)) {
+    for (const cfg of Object.values(node.on)) visitTransitions(cfg);
+  }
+  if (isPlainRecord(node.after)) {
+    for (const cfg of Object.values(node.after)) visitTransitions(cfg);
+  }
+  if (isPlainRecord(node.states)) {
+    for (const child of Object.values(node.states)) {
+      if (isPlainRecord(child)) collectPublishDevices(child as StateNodeJSON, out);
+    }
+  }
+};
+
+const isTransientRouterState = (node: StateNodeJSON): boolean =>
+  node.always !== undefined &&
+  !isPlainRecord(node.on) &&
+  !isPlainRecord(node.after) &&
+  node.entry === undefined &&
+  !isPlainRecord(node.states);
+
+const toUnknownList = (raw: unknown): ReadonlyArray<unknown> =>
+  Array.isArray(raw) ? raw : raw !== undefined ? [raw] : [];
+
+export const summarizeTrajectory = (
+  definition: StateNodeJSON & { readonly delays?: unknown },
+  stateValue: unknown,
+  context: Readonly<Record<string, unknown>> | undefined,
+  world?: WorldClock,
+): TrajectorySummary => {
+  const deviceSet = new Set<string>();
+  collectPublishDevices(definition, deviceSet);
+  const delays = isPlainRecord(definition.delays) ? definition.delays : undefined;
+
+  let phaseContainer: StateNodeJSON = definition;
+  let phaseActiveValue: unknown = stateValue;
+  if (isPlainRecord(definition.states) && isPlainRecord(definition.states.enabled)) {
+    const enabledNode = definition.states.enabled as StateNodeJSON;
+    if (isPlainRecord(enabledNode.states)) {
+      phaseContainer = enabledNode;
+      phaseActiveValue = isPlainRecord(stateValue) ? stateValue.enabled : undefined;
+    }
+  }
+
+  const states = isPlainRecord(phaseContainer.states) ? phaseContainer.states : {};
+  const incomingGuards = new Map<string, string>();
+
+  for (const rawNode of Object.values(states)) {
+    if (!isPlainRecord(rawNode)) continue;
+    const node = rawNode as StateNodeJSON;
+    if (isTransientRouterState(node) && node.always !== undefined) {
+      for (const item of toUnknownList(node.always)) {
+        if (!isPlainRecord(item) || typeof item.target !== "string") continue;
+        const guard = extractGuardExpr(item);
+        if (guard && !incomingGuards.has(item.target)) {
+          incomingGuards.set(item.target, guard);
+        }
+      }
+    }
+  }
+
+  for (const rawNode of Object.values(states)) {
+    if (!isPlainRecord(rawNode)) continue;
+    const node = rawNode as StateNodeJSON;
+    const tickCfg = isPlainRecord(node.on) ? node.on["world:tick"] : undefined;
+    if (tickCfg === undefined) continue;
+    for (const item of toUnknownList(tickCfg)) {
+      if (!isPlainRecord(item) || typeof item.target !== "string") continue;
+      const guard = extractGuardExpr(item);
+      if (guard && !incomingGuards.has(item.target)) {
+        incomingGuards.set(item.target, guard);
+      }
+    }
+  }
+
+  const phases: TrajectoryPhaseSummary[] = [];
+  for (const [name, rawNode] of Object.entries(states)) {
+    if (!isPlainRecord(rawNode)) continue;
+    const node = rawNode as StateNodeJSON;
+    if (isTransientRouterState(node)) continue;
+
+    const active = phaseActiveValue === name || (isPlainRecord(phaseActiveValue) && name in phaseActiveValue);
+
+    let window = "";
+    if (isPlainRecord(node.after)) {
+      const afterLabels: string[] = [];
+      for (const [delayKey, rawCfg] of Object.entries(node.after)) {
+        const dur = resolveDelayLabel(delayKey, delays, context);
+        const first: unknown = Array.isArray(rawCfg) ? rawCfg[0] : rawCfg;
+        const target = typeof first === "string"
+          ? first
+          : isPlainRecord(first) && typeof first.target === "string"
+          ? first.target
+          : undefined;
+        afterLabels.push(target ? `${dur} -> ${target}` : dur);
+      }
+      window = afterLabels.join(", ");
+    } else if (incomingGuards.has(name)) {
+      window = formatTimeGuard(incomingGuards.get(name)!, world);
+    }
+
+    const effects: string[] = [...summarizePublishEffects(node.entry, context)];
+    if (effects.length === 0 && isPlainRecord(node.on) && node.on["world:tick"] !== undefined) {
+      for (const item of toUnknownList(node.on["world:tick"])) {
+        if (!isPlainRecord(item) || item.actions === undefined) continue;
+        const actionEffects = summarizePublishEffects(item.actions, context);
+        if (actionEffects.length === 0) continue;
+        const guard = extractGuardExpr(item);
+        const prefix = guard ? `at ${formatTimeGuard(guard, world).replace(/^from /, "")}: ` : "";
+        effects.push(`${prefix}${actionEffects.join(" · ")}`);
+      }
+    }
+
+    phases.push({ name, active, window, effects });
+  }
+
+  return {
+    devices: Array.from(deviceSet),
+    phases,
+    phaseContainer,
+    phaseActiveValue,
+  };
 };
 
 // ============================================================================
@@ -678,7 +1013,7 @@ const useMachineActor = <TLogic extends AnyActorLogic>(
 };
 
 const TW_CARD =
-  "rounded-xl border border-neutral-300 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 p-4 grid gap-4 content-start";
+  "rounded-xl border border-neutral-300 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 p-4 grid grid-cols-1 gap-4 content-start min-w-0";
 const TW_GRID = "grid grid-cols-1 sm:grid-cols-[repeat(auto-fit,minmax(20rem,1fr))] gap-4";
 const TW_PILL =
   "inline-flex items-center px-2 py-0.5 rounded-full text-[11px] leading-none whitespace-nowrap shrink-0 border border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400";
@@ -765,9 +1100,11 @@ const CopyButton = ({ value, label }: { readonly value: string; readonly label: 
 const StateBoxes = ({
   parent,
   activeValue,
+  hideUiPlumbing = false,
 }: {
   readonly parent: StateNodeJSON;
   readonly activeValue: unknown;
+  readonly hideUiPlumbing?: boolean | undefined;
 }): JSX.Element | null => {
   if (!isPlainRecord(parent.states)) return null;
   return (
@@ -780,7 +1117,7 @@ const StateBoxes = ({
         const entryActions = entryList
           .map((a) => (isPlainRecord(a) && typeof a.type === "string" ? a.type : ""))
           .filter(Boolean);
-        const transitions = summarizeTransitions(node);
+        const transitions = summarizeTransitions(node, { hideUiPlumbing });
         const boxCls = active
           ? "rounded-lg border-2 border-amber-600 dark:border-amber-400 bg-amber-500/15 p-2.5 grid gap-1.5"
           : "rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white/50 dark:bg-neutral-950/40 p-2.5 grid gap-1.5 opacity-80";
@@ -807,7 +1144,7 @@ const StateBoxes = ({
                 </div>
               )
               : null}
-            <StateBoxes parent={node} activeValue={childActive} />
+            <StateBoxes parent={node} activeValue={childActive} hideUiPlumbing={hideUiPlumbing} />
           </div>
         );
       })}
@@ -1498,13 +1835,13 @@ const DeviceControlCard = ({
 
   return (
     <article
-      className={`rounded-xl border p-4 grid gap-4 content-start transition-colors ${
+      className={`rounded-xl border p-4 grid grid-cols-1 gap-4 content-start min-w-0 transition-colors ${
         deviceIsOn
           ? "border-amber-600/40 dark:border-amber-500/35 bg-neutral-50 dark:bg-neutral-900"
           : "border-neutral-300 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900"
       }`}
     >
-      <div className="flex items-center justify-between gap-3 h-6">
+      <div className="flex items-center justify-between gap-3 h-6 min-w-0">
         {zigbeeUrl
           ? (
             <a
@@ -1579,7 +1916,7 @@ const SuggestionCard = ({
   readonly busy: boolean;
   readonly act: ActFn;
 }): JSX.Element => (
-  <article className="rounded-xl border border-neutral-300 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 p-3.5 grid gap-2.5 content-start">
+  <article className="rounded-xl border border-neutral-300 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 p-3.5 grid grid-cols-1 gap-2.5 content-start min-w-0">
     <div className="flex justify-between items-center gap-2">
       <span className="font-medium text-sm">{suggestion.label}</span>
       <span className={TW_PILL}>{suggestion.controlType}</span>
@@ -1962,6 +2299,99 @@ const ContextScalarInput = ({
   );
 };
 
+const TrajectoryDetails = ({
+  machine,
+  world,
+  busy,
+  act,
+}: {
+  readonly machine: MachineView;
+  readonly world: WorldClock;
+  readonly busy: boolean;
+  readonly act: ActFn;
+}): JSX.Element => {
+  const summary = useMemo(
+    () =>
+      summarizeTrajectory(
+        machine.definition as StateNodeJSON & { readonly delays?: unknown },
+        machine.stateValue,
+        machine.context,
+        world,
+      ),
+    [machine.definition, machine.stateValue, machine.context, world],
+  );
+  const disabled = machine.enabled === false;
+
+  return (
+    <>
+      {summary.devices.length > 0
+        ? (
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            {summary.devices.map((dev) => (
+              <span
+                key={dev}
+                className="font-mono text-[11px] px-2 py-0.5 rounded-md bg-neutral-200/70 dark:bg-neutral-800/90 text-neutral-700 dark:text-neutral-300"
+              >
+                {dev}
+              </span>
+            ))}
+          </div>
+        )
+        : null}
+
+      {summary.phases.length > 0
+        ? (
+          <div className={`grid grid-cols-1 gap-1.5 min-w-0${disabled ? " opacity-60" : ""}`}>
+            {summary.phases.map((phase) => (
+              <div
+                key={phase.name}
+                data-phase={phase.name}
+                data-active={phase.active ? "true" : "false"}
+                className={phase.active
+                  ? "rounded-lg border border-amber-600/70 dark:border-amber-400/70 bg-amber-500/12 px-2.5 py-2 grid grid-cols-1 gap-0.5 min-w-0"
+                  : "rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white/50 dark:bg-neutral-950/35 px-2.5 py-2 grid grid-cols-1 gap-0.5 min-w-0"}
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 min-w-0">
+                  <span className="font-mono text-xs font-semibold flex items-center gap-1.5">
+                    {phase.active
+                      ? <span className="text-amber-600 dark:text-amber-400" aria-hidden="true">●</span>
+                      : null}
+                    <span>{phase.name}</span>
+                  </span>
+                  {phase.window
+                    ? <span className="font-mono text-[11px] opacity-70">{phase.window}</span>
+                    : null}
+                </div>
+                {phase.effects.length > 0
+                  ? (
+                    <div className="font-mono text-[11px] text-neutral-600 dark:text-neutral-300">
+                      {phase.effects.join(" · ")}
+                    </div>
+                  )
+                  : <div className="text-[11px] opacity-45">Idle</div>}
+              </div>
+            ))}
+          </div>
+        )
+        : null}
+
+      <MachineContextFields machine={machine} busy={busy} act={act} />
+
+      <Collapsible.Root className="pt-2 border-t border-neutral-200 dark:border-neutral-800 grid grid-cols-1 gap-2 min-w-0">
+        <Collapsible.Trigger className="flex items-center gap-1.5 text-xs opacity-60 hover:opacity-100 cursor-pointer w-fit">
+          <Collapsible.Indicator className="inline-block text-[10px] transition-transform data-[state=open]:rotate-90">
+            ▸
+          </Collapsible.Indicator>
+          <span>Statechart</span>
+        </Collapsible.Trigger>
+        <Collapsible.Content>
+          <StateBoxes parent={summary.phaseContainer} activeValue={summary.phaseActiveValue} hideUiPlumbing />
+        </Collapsible.Content>
+      </Collapsible.Root>
+    </>
+  );
+};
+
 const MachineContextFields = ({
   machine,
   busy,
@@ -1975,10 +2405,32 @@ const MachineContextFields = ({
     () => extractMachineContextFields(machine.definition as StateNodeJSON & { readonly schemas?: unknown }),
     [machine.definition],
   );
+  const actions = useMemo(
+    () => extractMachineEventActions(machine.definition as StateNodeJSON & { readonly schemas?: unknown }),
+    [machine.definition],
+  );
   const editable = useMemo(() => machineAcceptsEvent(machine.definition, "ui:set"), [machine.definition]);
-  if (fields.length === 0) return null;
+  if (fields.length === 0 && actions.length === 0) return null;
+  const eventUrl = `/api/machines/${machine.kind}/${machine.id}/event`;
   return (
-    <div className="grid gap-2 pt-2 border-t border-neutral-200 dark:border-neutral-800">
+    <div className="grid grid-cols-1 gap-2.5 pt-2 border-t border-neutral-200 dark:border-neutral-800 min-w-0">
+      {actions.length > 0
+        ? (
+          <div className="flex flex-wrap gap-1.5">
+            {actions.map((action) => (
+              <button
+                key={action.type}
+                type="button"
+                className={TW_BTN}
+                disabled={busy}
+                onClick={() => void act(eventUrl, { method: "POST", json: { type: action.type } })}
+              >
+                {action.label}
+              </button>
+            ))}
+          </div>
+        )
+        : null}
       {fields.map((field) => (
         <ContextScalarInput
           key={field.key}
@@ -2248,7 +2700,7 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
 
   return (
     <>
-      <main className="max-w-5xl mx-auto p-4 sm:p-6 grid gap-5 sm:gap-6">
+      <main className="max-w-5xl mx-auto p-4 sm:p-6 grid grid-cols-1 gap-5 sm:gap-6">
         <header className="flex flex-wrap justify-between items-center gap-3 pb-3 border-b border-neutral-200 dark:border-neutral-800">
           <div className="grid gap-0.5">
             <h1 className="text-xl font-semibold tracking-tight m-0">smarthome</h1>
@@ -2274,7 +2726,7 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
           </div>
         </header>
 
-        <Tabs.Root defaultValue="controls" className="grid gap-5 sm:gap-6">
+        <Tabs.Root defaultValue="controls" className="grid grid-cols-1 gap-5 sm:gap-6 min-w-0">
           <Tabs.List className="sticky top-0 z-20 -mx-4 px-4 sm:static sm:mx-0 sm:px-0 bg-white/95 dark:bg-neutral-950/95 backdrop-blur-xs flex flex-wrap gap-1 border-b border-neutral-200 dark:border-neutral-800">
             <Tabs.Trigger value="controls" className={TAB_TRIGGER_CLS}>
               <span>Controls</span>
@@ -2294,7 +2746,7 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
             </Tabs.Trigger>
           </Tabs.List>
 
-          <Tabs.Content value="controls" className="grid gap-6">
+          <Tabs.Content value="controls" className="grid grid-cols-1 gap-6 min-w-0">
             <TokenFilterBar
               tokens={controlTokens}
               query={filterQuery}
@@ -2348,8 +2800,8 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
                   ))}
                   {filteredUngrouped.map((m) => (
                     <article key={m.id} className={TW_CARD}>
-                      <div className="flex items-center justify-between gap-2 h-6">
-                        <span className="font-semibold text-sm truncate">{m.id}</span>
+                      <div className="flex items-center justify-between gap-2 h-6 min-w-0">
+                        <span className="font-semibold text-sm truncate" title={m.id}>{m.id}</span>
                         <div className="flex items-center gap-1.5 shrink-0">
                           {shouldShowSyncBadge(m)
                             ? <span className={couplingPillClass(m)}>{formatCouplingBadge(m)}</span>
@@ -2392,7 +2844,7 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
               : null}
           </Tabs.Content>
 
-          <Tabs.Content value="trajectories" className="grid gap-3">
+          <Tabs.Content value="trajectories" className="grid grid-cols-1 gap-3 min-w-0">
             <TokenFilterBar
               tokens={trajectoryTokens}
               query={filterQuery}
@@ -2450,10 +2902,12 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
                 <div className={TW_GRID}>
                   {filteredTrajectories.map((m) => (
                     <article key={m.id} className={TW_CARD}>
-                      <div className="flex justify-between items-center gap-2 h-6">
-                        <span className="font-semibold text-sm truncate">{m.id}</span>
+                      <div className="flex justify-between items-center gap-2 h-6 min-w-0">
+                        <span className="font-semibold text-sm truncate" title={m.id}>{m.id}</span>
                         <div className="flex items-center gap-2 shrink-0">
-                          <span className={m.enabled === true ? TW_PILL_ON : TW_PILL}>{m.stateLabel}</span>
+                          <span className={m.enabled === true ? TW_PILL_ON : TW_PILL}>
+                            {formatTrajectoryStateBadge(m)}
+                          </span>
                           {m.enabled !== undefined
                             ? (
                               <Switch.Root
@@ -2479,15 +2933,14 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
                         </div>
                       </div>
                       {m.description ? <p className="text-xs opacity-65 m-0">{m.description}</p> : null}
-                      <MachineContextFields machine={m} busy={busy} act={act} />
-                      <StateBoxes parent={m.definition} activeValue={m.stateValue} />
+                      <TrajectoryDetails machine={m} world={snapshot.world} busy={busy} act={act} />
                     </article>
                   ))}
                 </div>
               )}
           </Tabs.Content>
 
-          <Tabs.Content value="devices" className="grid gap-3">
+          <Tabs.Content value="devices" className="grid grid-cols-1 gap-3 min-w-0">
             <TokenFilterBar
               tokens={deviceTokens}
               query={filterQuery}
@@ -2534,7 +2987,7 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
               )}
           </Tabs.Content>
 
-          <Tabs.Content value="logs" className="grid gap-3">
+          <Tabs.Content value="logs" className="grid grid-cols-1 gap-3 min-w-0">
             <div className="flex justify-between items-center gap-2">
               <span className="text-xs opacity-60">Recent runtime events</span>
               <div className="flex items-center gap-1.5">
