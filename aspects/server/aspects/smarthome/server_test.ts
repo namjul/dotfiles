@@ -1439,6 +1439,22 @@ Deno.test("Client controller enforces monotonic snapshots, control display, slid
     ],
     "hides deciding router, deduplicates identical device effects, formats time windows and cap expressions",
   );
+  assertEquals(
+    eveningSummary.visual,
+    {
+      kind: "timeline24h",
+      segments: [
+        { phase: "late_night", active: false, startMinute: 0, endMinute: 420 },
+        { phase: "day", active: false, startMinute: 420, endMinute: 972 },
+        { phase: "ramping", active: true, startMinute: 972, endMinute: 1320 },
+        { phase: "late_night", active: false, startMinute: 1380, endMinute: 1440 },
+      ],
+      nowMinute: 1000,
+      sunsetMinute: 972,
+      sunsetLabel: "16:12",
+    },
+    "derives 24h timeline bar with split overnight wrap segments and sunset/now markers",
+  );
 
   const sunsetSummary = summarizeTrajectory(
     {
@@ -1488,6 +1504,20 @@ Deno.test("Client controller enforces monotonic snapshots, control display, slid
     ],
     "summarizes sunset transition actions and guards",
   );
+  assertEquals(
+    sunsetSummary.visual,
+    {
+      kind: "timeline24h",
+      segments: [
+        { phase: "before_sunset", active: true, startMinute: 0, endMinute: 972 },
+        { phase: "after_sunset", active: false, startMinute: 972, endMinute: 1440 },
+      ],
+      nowMinute: 1000,
+      sunsetMinute: 972,
+      sunsetLabel: "16:12",
+    },
+    "derives 24h timeline bar for single-threshold sunset trajectory",
+  );
 
   const pomoSummary = summarizeTrajectory(
     {
@@ -1526,6 +1556,39 @@ Deno.test("Client controller enforces monotonic snapshots, control display, slid
     ],
     "resolves dynamic delay durations from context",
   );
+  assertEquals(
+    pomoSummary.visual,
+    {
+      kind: "cycle",
+      segments: [
+        { phase: "focus", active: false, durationMs: 1_500_000, label: "25m" },
+        { phase: "break", active: false, durationMs: 300_000, label: "5m" },
+      ],
+      totalMs: 1_800_000,
+    },
+    "derives proportional cycle bar from dynamic after delays",
+  );
+
+  const sensorSummary = summarizeTrajectory(
+    {
+      id: "motion_light",
+      initial: "enabled",
+      states: {
+        disabled: { on: { "ui:enable": { target: "enabled" } } },
+        enabled: {
+          initial: "idle",
+          states: {
+            idle: { on: { "mqtt:motion": { target: "lit" } } },
+            lit: { on: { "mqtt:motion": { target: "idle" } } },
+          },
+        },
+      },
+    },
+    { enabled: "idle" },
+    undefined,
+    testWorld,
+  );
+  assertEquals(sensorSummary.visual, undefined, "omits timeline/cycle bar for event-driven trajectories");
 
   assertEquals(
     summarizeTransitions(

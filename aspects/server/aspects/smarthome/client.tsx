@@ -684,9 +684,38 @@ export interface TrajectoryPhaseSummary {
   readonly effects: ReadonlyArray<string>;
 }
 
+export interface TrajectoryTimelineSegment {
+  readonly phase: string;
+  readonly active: boolean;
+  readonly startMinute: number;
+  readonly endMinute: number;
+}
+
+export interface TrajectoryCycleSegment {
+  readonly phase: string;
+  readonly active: boolean;
+  readonly durationMs: number;
+  readonly label: string;
+}
+
+export type TrajectoryVisual =
+  | {
+    readonly kind: "timeline24h";
+    readonly segments: ReadonlyArray<TrajectoryTimelineSegment>;
+    readonly nowMinute: number;
+    readonly sunsetMinute: number;
+    readonly sunsetLabel: string;
+  }
+  | {
+    readonly kind: "cycle";
+    readonly segments: ReadonlyArray<TrajectoryCycleSegment>;
+    readonly totalMs: number;
+  };
+
 export interface TrajectorySummary {
   readonly devices: ReadonlyArray<string>;
   readonly phases: ReadonlyArray<TrajectoryPhaseSummary>;
+  readonly visual: TrajectoryVisual | undefined;
   readonly phaseContainer: StateNodeJSON;
   readonly phaseActiveValue: unknown;
 }
@@ -714,12 +743,15 @@ const formatTimeBound = (token: string, world?: WorldClock): string => {
   return Number.isFinite(n) ? formatMinuteOfDay(n) : token;
 };
 
-const formatTimeGuard = (expr: string, world?: WorldClock): string => {
-  const norm = expr
+const normalizeTimeGuard = (expr: string): string =>
+  expr
     .trim()
     .replace(/\b(?:world|event)\.minute\b/g, "M")
     .replace(/\b(?:world|event)\.sunsetMinute\b/g, "SUNSET")
     .replace(/\s+/g, " ");
+
+const formatTimeGuard = (expr: string, world?: WorldClock): string => {
+  const norm = normalizeTimeGuard(expr);
   const rangeMatch = norm.match(/^M\s*>=?\s*(SUNSET|\d+)\s*(?:&&|\|\|)\s*M\s*<=?\s*(SUNSET|\d+)$/);
   if (rangeMatch) {
     return `${formatTimeBound(rangeMatch[1]!, world)}–${formatTimeBound(rangeMatch[2]!, world)}`;
@@ -731,6 +763,49 @@ const formatTimeGuard = (expr: string, world?: WorldClock): string => {
   return expr;
 };
 
+const parseMinuteToken = (token: string, sunsetMinute: number): number | undefined => {
+  if (token === "SUNSET") return Math.max(0, Math.min(1440, sunsetMinute));
+  const n = Number(token);
+  return Number.isFinite(n) && n >= 0 && n <= 1440 ? n : undefined;
+};
+
+const extractTimeIntervals = (
+  expr: string,
+  sunsetMinute: number,
+): ReadonlyArray<readonly [number, number]> => {
+  const norm = normalizeTimeGuard(expr);
+  const andMatch = norm.match(/^M\s*>=?\s*(SUNSET|\d+)\s*&&\s*M\s*<=?\s*(SUNSET|\d+)$/);
+  if (andMatch) {
+    const start = parseMinuteToken(andMatch[1]!, sunsetMinute);
+    const end = parseMinuteToken(andMatch[2]!, sunsetMinute);
+    if (start !== undefined && end !== undefined && end > start) return [[start, end]];
+    return [];
+  }
+  const orMatch = norm.match(/^M\s*>=?\s*(SUNSET|\d+)\s*\|\|\s*M\s*<=?\s*(SUNSET|\d+)$/);
+  if (orMatch) {
+    const start = parseMinuteToken(orMatch[1]!, sunsetMinute);
+    const end = parseMinuteToken(orMatch[2]!, sunsetMinute);
+    if (start === undefined || end === undefined) return [];
+    const parts: Array<readonly [number, number]> = [];
+    if (1440 > start) parts.push([start, 1440]);
+    if (end > 0) parts.push([0, end]);
+    return parts;
+  }
+  const fromMatch = norm.match(/^M\s*>=?\s*(SUNSET|\d+)$/);
+  if (fromMatch) {
+    const start = parseMinuteToken(fromMatch[1]!, sunsetMinute);
+    if (start !== undefined && 1440 > start) return [[start, 1440]];
+    return [];
+  }
+  const beforeMatch = norm.match(/^M\s*<=?\s*(SUNSET|\d+)$/);
+  if (beforeMatch) {
+    const end = parseMinuteToken(beforeMatch[1]!, sunsetMinute);
+    if (end !== undefined && end > 0) return [[0, end]];
+    return [];
+  }
+  return [];
+};
+
 const formatDurationMs = (ms: number): string => {
   if (ms < 60_000) return `${Math.round(ms / 1000)}s`;
   const totalMin = Math.round(ms / 60_000);
@@ -740,34 +815,32 @@ const formatDurationMs = (ms: number): string => {
   return remMin === 0 ? `${hours}h` : `${hours}h ${remMin}m`;
 };
 
-const resolveDelayLabel = (
+const resolveDelayMs = (
   delayKey: string,
   delays: Readonly<Record<string, unknown>> | undefined,
   context: Readonly<Record<string, unknown>> | undefined,
-): string => {
-  if (/^\d+$/.test(delayKey)) return formatDurationMs(Number(delayKey));
+): number | undefined => {
+  if (/^\d+$/.test(delayKey)) return Number(delayKey);
   const raw = delays?.[delayKey];
-  if (typeof raw === "number" && Number.isFinite(raw)) return formatDurationMs(raw);
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
   if (isPlainRecord(raw)) {
     const dur = raw.duration;
-    if (typeof dur === "number" && Number.isFinite(dur)) return formatDurationMs(dur);
+    if (typeof dur === "number" && Number.isFinite(dur)) return dur;
     if (isPlainRecord(dur) && typeof dur["@expr"] === "string") {
       const expr = dur["@expr"].trim();
       const mulMatch = expr.match(/^context\.([A-Za-z0-9_]+)\s*\*\s*(\d+)$/);
       if (mulMatch) {
         const val = context?.[mulMatch[1]!];
-        if (typeof val === "number" && Number.isFinite(val)) {
-          return formatDurationMs(val * Number(mulMatch[2]!));
-        }
+        if (typeof val === "number" && Number.isFinite(val)) return val * Number(mulMatch[2]!);
       }
       const refMatch = expr.match(/^context\.([A-Za-z0-9_]+)$/);
       if (refMatch) {
         const val = context?.[refMatch[1]!];
-        if (typeof val === "number" && Number.isFinite(val)) return formatDurationMs(val);
+        if (typeof val === "number" && Number.isFinite(val)) return val;
       }
     }
   }
-  return delayKey;
+  return undefined;
 };
 
 const formatExprValue = (
@@ -930,6 +1003,8 @@ export const summarizeTrajectory = (
   }
 
   const phases: TrajectoryPhaseSummary[] = [];
+  const timelineSegments: TrajectoryTimelineSegment[] = [];
+  const cycleSegments: TrajectoryCycleSegment[] = [];
   for (const [name, rawNode] of Object.entries(states)) {
     if (!isPlainRecord(rawNode)) continue;
     const node = rawNode as StateNodeJSON;
@@ -940,8 +1015,11 @@ export const summarizeTrajectory = (
     let window = "";
     if (isPlainRecord(node.after)) {
       const afterLabels: string[] = [];
+      let firstCycleMs: number | undefined;
       for (const [delayKey, rawCfg] of Object.entries(node.after)) {
-        const dur = resolveDelayLabel(delayKey, delays, context);
+        const ms = resolveDelayMs(delayKey, delays, context);
+        if (firstCycleMs === undefined && ms !== undefined && ms > 0) firstCycleMs = ms;
+        const dur = ms !== undefined ? formatDurationMs(ms) : delayKey;
         const first: unknown = Array.isArray(rawCfg) ? rawCfg[0] : rawCfg;
         const target = typeof first === "string"
           ? first
@@ -951,8 +1029,17 @@ export const summarizeTrajectory = (
         afterLabels.push(target ? `${dur} -> ${target}` : dur);
       }
       window = afterLabels.join(", ");
+      if (firstCycleMs !== undefined) {
+        cycleSegments.push({ phase: name, active, durationMs: firstCycleMs, label: formatDurationMs(firstCycleMs) });
+      }
     } else if (incomingGuards.has(name)) {
-      window = formatTimeGuard(incomingGuards.get(name)!, world);
+      const guardExpr = incomingGuards.get(name)!;
+      window = formatTimeGuard(guardExpr, world);
+      if (world !== undefined) {
+        for (const [startMinute, endMinute] of extractTimeIntervals(guardExpr, world.sunsetMinute)) {
+          timelineSegments.push({ phase: name, active, startMinute, endMinute });
+        }
+      }
     }
 
     const effects: string[] = [...summarizePublishEffects(node.entry, context)];
@@ -970,9 +1057,27 @@ export const summarizeTrajectory = (
     phases.push({ name, active, window, effects });
   }
 
+  let visual: TrajectoryVisual | undefined;
+  if (world !== undefined && timelineSegments.length > 0) {
+    timelineSegments.sort((a, b) => a.startMinute - b.startMinute || a.endMinute - b.endMinute);
+    visual = {
+      kind: "timeline24h",
+      segments: timelineSegments,
+      nowMinute: Math.max(0, Math.min(1440, world.minute)),
+      sunsetMinute: Math.max(0, Math.min(1440, world.sunsetMinute)),
+      sunsetLabel: world.sunset,
+    };
+  } else if (cycleSegments.length >= 2) {
+    const totalMs = cycleSegments.reduce((sum, s) => sum + s.durationMs, 0);
+    if (totalMs > 0) {
+      visual = { kind: "cycle", segments: cycleSegments, totalMs };
+    }
+  }
+
   return {
     devices: Array.from(deviceSet),
     phases,
+    visual,
     phaseContainer,
     phaseActiveValue,
   };
@@ -2299,6 +2404,98 @@ const ContextScalarInput = ({
   );
 };
 
+const PHASE_BAR_TONES = [
+  "bg-sky-500/20 dark:bg-sky-400/20 text-sky-900 dark:text-sky-200",
+  "bg-indigo-500/20 dark:bg-indigo-400/20 text-indigo-900 dark:text-indigo-200",
+  "bg-teal-500/20 dark:bg-teal-400/20 text-teal-900 dark:text-teal-200",
+  "bg-neutral-300/60 dark:bg-neutral-700/60 text-neutral-800 dark:text-neutral-200",
+] as const;
+
+const TrajectoryVisualBar = ({
+  visual,
+  phaseOrder,
+  disabled,
+}: {
+  readonly visual: TrajectoryVisual;
+  readonly phaseOrder: ReadonlyArray<string>;
+  readonly disabled: boolean;
+}): JSX.Element => {
+  const toneFor = (phase: string, active: boolean): string => {
+    if (active) {
+      return "bg-amber-500/35 dark:bg-amber-400/35 text-amber-950 dark:text-amber-100 font-semibold";
+    }
+    const idx = Math.max(0, phaseOrder.indexOf(phase));
+    return PHASE_BAR_TONES[idx % PHASE_BAR_TONES.length]!;
+  };
+
+  if (visual.kind === "timeline24h") {
+    const nowPct = (visual.nowMinute / 1440) * 100;
+    const sunsetPct = (visual.sunsetMinute / 1440) * 100;
+    return (
+      <div className={`grid grid-cols-1 gap-1 min-w-0${disabled ? " opacity-60" : ""}`}>
+        <div className="relative h-6 rounded-md overflow-hidden border border-neutral-300/80 dark:border-neutral-700/80 bg-neutral-200/50 dark:bg-neutral-950/60">
+          {visual.segments.map((seg) => {
+            const leftPct = (seg.startMinute / 1440) * 100;
+            const widthPct = ((seg.endMinute - seg.startMinute) / 1440) * 100;
+            const span = seg.endMinute - seg.startMinute;
+            const rangeLabel = `${formatMinuteOfDay(seg.startMinute)}–${seg.endMinute === 1440 ? "24:00" : formatMinuteOfDay(seg.endMinute)}`;
+            return (
+              <div
+                key={`${seg.phase}-${seg.startMinute}`}
+                title={`${seg.phase} (${rangeLabel})`}
+                style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                className={`absolute inset-y-0 border-r border-white/60 dark:border-neutral-900/70 last:border-r-0 flex items-center justify-center px-1 overflow-hidden ${toneFor(seg.phase, seg.active)}`}
+              >
+                {span >= 150
+                  ? <span className="font-mono text-[10px] truncate">{seg.phase}</span>
+                  : null}
+              </div>
+            );
+          })}
+          <div
+            title={`Sunset ${visual.sunsetLabel}`}
+            style={{ left: `${sunsetPct}%` }}
+            className="pointer-events-none absolute inset-y-0 w-px border-l border-dashed border-amber-700/80 dark:border-amber-300/80"
+          />
+          <div
+            title={`Now ${formatMinuteOfDay(visual.nowMinute)}`}
+            style={{ left: `${nowPct}%` }}
+            className="pointer-events-none absolute inset-y-0 w-0.5 -ml-px bg-neutral-900 dark:bg-white"
+          />
+        </div>
+        <div className="flex justify-between items-center font-mono text-[10px] opacity-55 select-none">
+          <span>00:00</span>
+          <span>06:00</span>
+          <span>12:00</span>
+          <span>18:00</span>
+          <span>24:00</span>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`grid grid-cols-1 gap-1 min-w-0${disabled ? " opacity-60" : ""}`}>
+      <div className="h-6 rounded-md overflow-hidden flex border border-neutral-300/80 dark:border-neutral-700/80 bg-neutral-200/50 dark:bg-neutral-950/60">
+        {visual.segments.map((seg) => (
+          <div
+            key={seg.phase}
+            title={`${seg.phase} (${seg.label})`}
+            style={{ flexGrow: seg.durationMs, flexBasis: 0 }}
+            className={`min-w-0 border-r border-white/60 dark:border-neutral-900/70 last:border-r-0 flex items-center justify-center px-1.5 overflow-hidden ${toneFor(seg.phase, seg.active)}`}
+          >
+            <span className="font-mono text-[10px] truncate">{seg.phase} {seg.label}</span>
+          </div>
+        ))}
+      </div>
+      <div className="flex justify-between items-center font-mono text-[10px] opacity-55">
+        <span>Cycle</span>
+        <span>{formatDurationMs(visual.totalMs)}</span>
+      </div>
+    </div>
+  );
+};
+
 const TrajectoryDetails = ({
   machine,
   world,
@@ -2336,6 +2533,16 @@ const TrajectoryDetails = ({
               </span>
             ))}
           </div>
+        )
+        : null}
+
+      {summary.visual !== undefined
+        ? (
+          <TrajectoryVisualBar
+            visual={summary.visual}
+            phaseOrder={summary.phases.map((p) => p.name)}
+            disabled={disabled}
+          />
         )
         : null}
 
