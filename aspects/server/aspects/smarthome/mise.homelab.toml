@@ -1,4 +1,0 @@
-# Loaded on homelab via `mise bootstrap remote --remote-env homelab`.
-
-[tools]
-deno = "2.8.0"

@@ -28,10 +28,6 @@ source = "compose.yaml"
 source = "mosquitto.conf"
 mode = "0644"
 
-[bootstrap.files."/root/.config/mise/conf.d/smarthome.toml"]
-source = "mise.homelab.toml"
-mode = "0644"
-
 [bootstrap.files."/root/.config/smarthome/web/server.ts"]
 source = "server.ts"
 notify = ["smarthome-web"]
