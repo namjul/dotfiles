@@ -9,6 +9,7 @@ import {
   computeToggleNext,
   createDialogMachine,
   dedupePresets,
+  extractMachineContextFields,
   formatControlShortLabel,
   formatCouplingBadge,
   formatHeaderStatus,
@@ -17,7 +18,9 @@ import {
   type InitialPayload,
   inspectorDialogMachine,
   isBoilerplateDescription,
+  machineAcceptsEvent,
   matchesTokenFilter,
+  parseContextFieldInput,
   selectEnumControlKind,
   shouldShowSyncBadge,
   sliderMachine,
@@ -31,10 +34,12 @@ import {
   createApp,
   createBufferedConsole,
   createEngine,
+  extractContextSchema,
   type LiveStateSnapshot,
   MachineId,
   MachineKind,
   type MachineView,
+  parseContextScalar,
 } from "./server.ts";
 
 const assert = (condition: boolean, message: string): void => {
@@ -572,6 +577,135 @@ states:
       restarted.listSuggestions().some((s) => s.id === "studio_light_floalt_state"),
       "deleted coupling returns to suggestions",
     );
+
+    // Schema-driven trajectory context inputs: strict scalar parsing & dynamic CEL delays
+    const pomoYaml = `id: test_pomodoro
+description: Pomodoro with schema-driven context
+"@exprLang": cel
+meta:
+  kind: trajectory
+context:
+  focusMinutes: 25
+  breakMinutes: 5
+  strictMode: false
+  mode: work
+schemas:
+  context:
+    type: object
+    properties:
+      focusMinutes:
+        type: integer
+        title: Focus (min)
+        minimum: 1
+        maximum: 120
+      breakMinutes:
+        type: integer
+        title: Break (min)
+        minimum: 1
+        maximum: 60
+      strictMode:
+        type: boolean
+        title: Strict mode
+      mode:
+        type: string
+        title: Mode
+        enum:
+          - work
+          - study
+delays:
+  focusDelay:
+    duration:
+      "@expr": context.focusMinutes * 60000
+  breakDelay:
+    duration:
+      "@expr": context.breakMinutes * 60000
+initial: disabled
+states:
+  disabled:
+    on:
+      ui:enable:
+        target: enabled
+      ui:set:
+        - matches:
+            key: focusMinutes
+          context:
+            focusMinutes:
+              "@expr": event.value
+        - matches:
+            key: strictMode
+          context:
+            strictMode:
+              "@expr": event.value
+        - matches:
+            key: mode
+          context:
+            mode:
+              "@expr": event.value
+  enabled:
+    initial: focus
+    on:
+      ui:disable:
+        target: disabled
+    states:
+      focus:
+        after:
+          focusDelay:
+            target: break
+      break:
+        after:
+          breakDelay:
+            target: focus
+`;
+    const pomoSave = await restarted.saveMachineYaml("trajectory", "test_pomodoro", pomoYaml);
+    assert(pomoSave.ok, "saves schema-driven pomodoro trajectory");
+    if (!pomoSave.ok) return;
+    assertEquals(pomoSave.value.context?.focusMinutes, 25, "exposes initial context on MachineView");
+    assertEquals(
+      extractContextSchema(pomoSave.value.definition).map((f) => `${f.key}:${f.type}`),
+      ["focusMinutes:integer", "breakMinutes:integer", "strictMode:boolean", "mode:string"],
+      "extracts JSON Schema context properties",
+    );
+
+    const badFloatRes = await app.request("/api/machines/trajectory/test_pomodoro/event", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "ui:set", key: "focusMinutes", value: "12.5" }),
+    });
+    assertEquals(badFloatRes.status, 400, "rejects non-integer value for integer schema field");
+
+    const badRangeRes = await app.request("/api/machines/trajectory/test_pomodoro/event", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "ui:set", key: "focusMinutes", value: 0 }),
+    });
+    assertEquals(badRangeRes.status, 400, "rejects out-of-range value below schema minimum");
+
+    const okIntRes = await app.request("/api/machines/trajectory/test_pomodoro/event", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "ui:set", key: "focusMinutes", value: "15" }),
+    });
+    assertEquals(okIntRes.status, 200, "parses integer string into integer context value");
+    assertEquals(restarted.getMachine("trajectory", "test_pomodoro")?.context?.focusMinutes, 15, "updates context.focusMinutes to number 15");
+
+    const okBoolRes = await app.request("/api/machines/trajectory/test_pomodoro/event", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "ui:set", key: "strictMode", value: "true" }),
+    });
+    assertEquals(okBoolRes.status, 200, "parses boolean string into boolean");
+    assertEquals(restarted.getMachine("trajectory", "test_pomodoro")?.context?.strictMode, true, "updates context.strictMode to boolean true");
+
+    const badEnumRes = await app.request("/api/machines/trajectory/test_pomodoro/event", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "ui:set", key: "mode", value: "nap" }),
+    });
+    assertEquals(badEnumRes.status, 400, "rejects string outside enum");
+
+    const enablePomoRes = restarted.sendEvent("trajectory", "test_pomodoro", { type: "ui:enable" });
+    assert(enablePomoRes.ok && enablePomoRes.value.stateLabel === "enabled.focus", "enters enabled.focus using dynamic CEL delay");
+    assert((await restarted.deleteMachine("trajectory", "test_pomodoro")).ok, "cleans up test_pomodoro");
   } finally {
     await Deno.remove(dataDir, { recursive: true });
   }
@@ -874,6 +1008,7 @@ Deno.test("Client controller enforces monotonic snapshots, control display, slid
     description: "Toggle lamp",
     stateValue: "ready",
     stateLabel: "ready",
+    context: undefined,
     sync: { state: "pending", pending: "ON", error: undefined },
     enabled: undefined,
     control: { type: "toggle", device: "lamp", property: "state", event: "ui:press", label: "Lamp state", stateful: true },
@@ -1134,4 +1269,35 @@ Deno.test("Client controller enforces monotonic snapshots, control display, slid
     true,
     "allows free-text search on raw IEEE addresses",
   );
+
+  // Client schema extraction, ui:set detection, and scalar parsing
+  const schemaDef = {
+    id: "pomo",
+    initial: "disabled",
+    schemas: {
+      context: {
+        type: "object",
+        properties: {
+          focusMinutes: { type: "integer", title: "Focus (min)", minimum: 1, maximum: 120 },
+          gain: { type: "number", minimum: 0, maximum: 1 },
+          strict: { type: "boolean" },
+          mode: { type: "string", enum: ["work", "study"] },
+        },
+      },
+    },
+    states: {
+      disabled: { on: { "ui:set": { context: {} } } },
+    },
+  };
+  const clientFields = extractMachineContextFields(schemaDef);
+  assertEquals(clientFields.map((f) => f.key), ["focusMinutes", "gain", "strict", "mode"], "extracts schema fields on client");
+  assertEquals(machineAcceptsEvent(schemaDef, "ui:set"), true, "detects ui:set handler in nested states");
+  assertEquals(machineAcceptsEvent(toggleMachine.definition, "ui:set"), false, "returns false when ui:set absent");
+  assertEquals(parseContextFieldInput(clientFields[0]!, "30"), { ok: true, value: 30 }, "parses integer input");
+  assertEquals(parseContextFieldInput(clientFields[0]!, "30.5").ok, false, "rejects float for integer input");
+  assertEquals(parseContextFieldInput(clientFields[1]!, "0.75"), { ok: true, value: 0.75 }, "parses float number input");
+  assertEquals(parseContextFieldInput(clientFields[2]!, true), { ok: true, value: true }, "parses boolean input");
+  assertEquals(parseContextFieldInput(clientFields[3]!, "study"), { ok: true, value: "study" }, "parses enum string input");
+  assertEquals(parseContextFieldInput(clientFields[3]!, "invalid").ok, false, "rejects invalid enum string");
+  assertEquals(parseContextScalar(clientFields[0]!, "45"), { ok: true, value: 45 }, "server parseContextScalar parses integer string");
 });

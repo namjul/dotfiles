@@ -23,6 +23,7 @@ import {
   types,
 } from "xstate";
 import type {
+  ContextFieldSchema,
   ControlPreset,
   ControlSpec,
   ControlSyncError,
@@ -516,6 +517,105 @@ export const collectNewNotices = (
 
 const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
+
+const INTEGER_STR_RE = /^-?\d+$/;
+
+export const extractMachineContextFields = (definition: StateNodeJSON & { readonly schemas?: unknown }): ReadonlyArray<ContextFieldSchema> => {
+  const schemas = isPlainRecord(definition.schemas) ? definition.schemas : undefined;
+  const ctxSchema = schemas !== undefined && isPlainRecord(schemas.context) ? schemas.context : undefined;
+  const props = ctxSchema !== undefined && isPlainRecord(ctxSchema.properties) ? ctxSchema.properties : undefined;
+  if (props === undefined) return [];
+
+  const fields: ContextFieldSchema[] = [];
+  for (const [key, rawProp] of Object.entries(props)) {
+    if (!isPlainRecord(rawProp)) continue;
+    const rawType = rawProp.type;
+    if (rawType !== "integer" && rawType !== "number" && rawType !== "boolean" && rawType !== "string") {
+      continue;
+    }
+    const enumValues = rawType === "string" && Array.isArray(rawProp.enum)
+      ? rawProp.enum.filter((v): v is string => typeof v === "string")
+      : undefined;
+    fields.push({
+      key,
+      type: rawType,
+      label: typeof rawProp.title === "string" && rawProp.title.trim().length > 0
+        ? rawProp.title.trim()
+        : humanizeDeviceName(key),
+      ...(typeof rawProp.minimum === "number" && Number.isFinite(rawProp.minimum) ? { minimum: rawProp.minimum } : {}),
+      ...(typeof rawProp.maximum === "number" && Number.isFinite(rawProp.maximum) ? { maximum: rawProp.maximum } : {}),
+      ...(enumValues !== undefined && enumValues.length > 0 ? { enumValues } : {}),
+    });
+  }
+  return fields;
+};
+
+export const machineAcceptsEvent = (node: StateNodeJSON, eventType: string): boolean => {
+  if (isPlainRecord(node.on) && eventType in node.on) return true;
+  if (isPlainRecord(node.states)) {
+    for (const child of Object.values(node.states)) {
+      if (isPlainRecord(child) && machineAcceptsEvent(child as StateNodeJSON, eventType)) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
+export const parseContextFieldInput = (
+  field: ContextFieldSchema,
+  raw: string | boolean,
+): { readonly ok: true; readonly value: number | boolean | string } | { readonly ok: false; readonly error: string } => {
+  switch (field.type) {
+    case "integer": {
+      if (typeof raw !== "string" || !INTEGER_STR_RE.test(raw.trim())) {
+        return { ok: false, error: `${field.label} must be an integer` };
+      }
+      const n = Number(raw.trim());
+      if (!Number.isSafeInteger(n)) {
+        return { ok: false, error: `${field.label} must be an integer` };
+      }
+      if (field.minimum !== undefined && n < field.minimum) {
+        return { ok: false, error: `Min ${field.minimum}` };
+      }
+      if (field.maximum !== undefined && n > field.maximum) {
+        return { ok: false, error: `Max ${field.maximum}` };
+      }
+      return { ok: true, value: n };
+    }
+    case "number": {
+      if (typeof raw !== "string" || raw.trim().length === 0) {
+        return { ok: false, error: `${field.label} must be a number` };
+      }
+      const n = Number(raw.trim());
+      if (!Number.isFinite(n)) {
+        return { ok: false, error: `${field.label} must be a number` };
+      }
+      if (field.minimum !== undefined && n < field.minimum) {
+        return { ok: false, error: `Min ${field.minimum}` };
+      }
+      if (field.maximum !== undefined && n > field.maximum) {
+        return { ok: false, error: `Max ${field.maximum}` };
+      }
+      return { ok: true, value: n };
+    }
+    case "boolean": {
+      if (typeof raw === "boolean") return { ok: true, value: raw };
+      if (raw === "true") return { ok: true, value: true };
+      if (raw === "false") return { ok: true, value: false };
+      return { ok: false, error: `${field.label} must be boolean` };
+    }
+    case "string": {
+      if (typeof raw !== "string") {
+        return { ok: false, error: `${field.label} must be text` };
+      }
+      if (field.enumValues !== undefined && !field.enumValues.includes(raw)) {
+        return { ok: false, error: `Invalid option` };
+      }
+      return { ok: true, value: raw };
+    }
+  }
+};
 
 export const summarizeTransitions = (node: StateNodeJSON): ReadonlyArray<string> => {
   const lines: string[] = [];
@@ -1690,6 +1790,210 @@ const DeviceCard = ({
   </article>
 );
 
+const ContextScalarInput = ({
+  machine,
+  field,
+  currentValue,
+  editable,
+  busy,
+  act,
+}: {
+  readonly machine: MachineView;
+  readonly field: ContextFieldSchema;
+  readonly currentValue: unknown;
+  readonly editable: boolean;
+  readonly busy: boolean;
+  readonly act: ActFn;
+}): JSX.Element => {
+  const eventUrl = `/api/machines/${machine.kind}/${machine.id}/event`;
+  const [draft, setDraft] = useState(() => (currentValue === undefined || currentValue === null ? "" : String(currentValue)));
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setDraft(currentValue === undefined || currentValue === null ? "" : String(currentValue));
+    setError("");
+  }, [currentValue]);
+
+  const sendParsed = async (raw: string | boolean): Promise<void> => {
+    const parsed = parseContextFieldInput(field, raw);
+    if (!parsed.ok) {
+      setError(parsed.error);
+      return;
+    }
+    setError("");
+    if (parsed.value === currentValue) return;
+    await act(eventUrl, {
+      method: "POST",
+      json: { type: "ui:set", key: field.key, value: parsed.value },
+      onError: setError,
+    });
+  };
+
+  if (!editable) {
+    return (
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="opacity-70">{field.label}</span>
+        <span className="font-mono">{currentValue === undefined ? "—" : String(currentValue)}</span>
+      </div>
+    );
+  }
+
+  if (field.type === "boolean") {
+    return (
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs opacity-75">{field.label}</span>
+        <Switch.Root
+          checked={currentValue === true}
+          disabled={busy}
+          onCheckedChange={(details) => void sendParsed(details.checked)}
+          aria-label={field.label}
+          className="inline-flex items-center min-h-9 sm:min-h-0 cursor-pointer data-[disabled]:opacity-50"
+        >
+          <Switch.Control className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-neutral-300 dark:border-neutral-700 bg-neutral-200 dark:bg-neutral-800 transition-colors data-[state=checked]:border-amber-600 dark:data-[state=checked]:border-amber-400 data-[state=checked]:bg-amber-500">
+            <Switch.Thumb className="pointer-events-none block h-3.5 w-3.5 translate-x-0.5 rounded-full bg-white shadow-sm transition-transform data-[state=checked]:translate-x-4" />
+          </Switch.Control>
+          <Switch.HiddenInput />
+        </Switch.Root>
+      </div>
+    );
+  }
+
+  if (field.type === "string" && field.enumValues !== undefined && field.enumValues.length > 0) {
+    const val = typeof currentValue === "string" ? currentValue : field.enumValues[0]!;
+    if (selectEnumControlKind(field.enumValues) === "segment") {
+      return (
+        <div className="grid gap-1">
+          <span className="text-xs opacity-75">{field.label}</span>
+          <SegmentGroup.Root
+            value={val}
+            disabled={busy}
+            onValueChange={(details) => {
+              if (details.value !== null) void sendParsed(details.value);
+            }}
+            className="inline-flex flex-wrap rounded-lg border border-neutral-300 dark:border-neutral-700 bg-neutral-200/50 dark:bg-neutral-950/60 p-0.5 gap-0.5 w-fit"
+          >
+            {field.enumValues.map((opt) => (
+              <SegmentGroup.Item
+                key={opt}
+                value={opt}
+                className="min-h-8 sm:min-h-0 inline-flex items-center px-2.5 py-1 rounded-md text-xs font-mono cursor-pointer text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 data-[state=checked]:bg-white dark:data-[state=checked]:bg-neutral-800 data-[state=checked]:text-neutral-900 dark:data-[state=checked]:text-neutral-100"
+              >
+                <SegmentGroup.ItemText>{opt}</SegmentGroup.ItemText>
+                <SegmentGroup.ItemControl />
+                <SegmentGroup.ItemHiddenInput />
+              </SegmentGroup.Item>
+            ))}
+          </SegmentGroup.Root>
+          {error ? <span className="text-[11px] text-red-600 dark:text-red-400">{error}</span> : null}
+        </div>
+      );
+    }
+    const collection = createListCollection({ items: [...field.enumValues] });
+    return (
+      <div className="grid gap-1">
+        <Select.Root
+          collection={collection}
+          value={[val]}
+          disabled={busy}
+          onValueChange={(details) => {
+            const next = details.value[0];
+            if (next !== undefined) void sendParsed(next);
+          }}
+        >
+          <Select.Label className="text-xs opacity-75">{field.label}</Select.Label>
+          <Select.Control>
+            <Select.Trigger className={`${TW_BTN} justify-between w-full font-mono`}>
+              <Select.ValueText />
+              <Select.Indicator>▾</Select.Indicator>
+            </Select.Trigger>
+          </Select.Control>
+          <Portal>
+            <Select.Positioner>
+              <Select.Content className="z-50 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-1 shadow-xl grid gap-0.5">
+                {field.enumValues.map((opt) => (
+                  <Select.Item
+                    key={opt}
+                    item={opt}
+                    className="px-2.5 py-1.5 rounded text-xs font-mono cursor-pointer hover:bg-neutral-200/70 dark:hover:bg-neutral-800 data-[state=checked]:font-semibold"
+                  >
+                    <Select.ItemText>{opt}</Select.ItemText>
+                  </Select.Item>
+                ))}
+              </Select.Content>
+            </Select.Positioner>
+          </Portal>
+          <Select.HiddenSelect />
+        </Select.Root>
+        {error ? <span className="text-[11px] text-red-600 dark:text-red-400">{error}</span> : null}
+      </div>
+    );
+  }
+
+  const isNumeric = field.type === "integer" || field.type === "number";
+  return (
+    <form
+      className="grid gap-1"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void sendParsed(draft);
+      }}
+    >
+      <Field.Root invalid={error.length > 0} className="grid gap-1">
+        <div className="flex items-center justify-between gap-2">
+          <Field.Label className="text-xs opacity-75">{field.label}</Field.Label>
+          <Field.Input
+            type={isNumeric ? "number" : "text"}
+            step={field.type === "integer" ? 1 : "any"}
+            min={field.minimum}
+            max={field.maximum}
+            disabled={busy}
+            value={draft}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              if (error.length > 0) setError("");
+            }}
+            onBlur={() => void sendParsed(draft)}
+            className="w-24 px-2 py-1 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white/60 dark:bg-neutral-950/60 font-mono text-xs text-right focus:outline-none focus:border-neutral-500 dark:focus:border-neutral-400"
+          />
+        </div>
+        {error ? <Field.ErrorText className="text-[11px] text-red-600 dark:text-red-400 text-right">{error}</Field.ErrorText> : null}
+      </Field.Root>
+    </form>
+  );
+};
+
+const MachineContextFields = ({
+  machine,
+  busy,
+  act,
+}: {
+  readonly machine: MachineView;
+  readonly busy: boolean;
+  readonly act: ActFn;
+}): JSX.Element | null => {
+  const fields = useMemo(
+    () => extractMachineContextFields(machine.definition as StateNodeJSON & { readonly schemas?: unknown }),
+    [machine.definition],
+  );
+  const editable = useMemo(() => machineAcceptsEvent(machine.definition, "ui:set"), [machine.definition]);
+  if (fields.length === 0) return null;
+  return (
+    <div className="grid gap-2 pt-2 border-t border-neutral-200 dark:border-neutral-800">
+      {fields.map((field) => (
+        <ContextScalarInput
+          key={field.key}
+          machine={machine}
+          field={field}
+          currentValue={machine.context?.[field.key]}
+          editable={editable}
+          busy={busy}
+          act={act}
+        />
+      ))}
+    </div>
+  );
+};
+
 const TokenFilterBar = ({
   tokens,
   query,
@@ -1903,6 +2207,20 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
       snapshot.trajectories.filter((m) => matchesTokenFilter(m.id, m.description, filterQuery, selectedTokens)),
     [snapshot.trajectories, filterQuery, selectedTokens],
   );
+  const enabledTrajectories = useMemo(
+    () => snapshot.trajectories.filter((m) => m.enabled === true),
+    [snapshot.trajectories],
+  );
+  const disableAllTrajectories = async (): Promise<void> => {
+    await Promise.all(
+      enabledTrajectories.map((m) =>
+        act(`/api/machines/trajectory/${m.id}/event`, {
+          method: "POST",
+          json: { type: "ui:disable" },
+        }),
+      ),
+    );
+  };
   const filteredDevices = useMemo(
     () =>
       snapshot.devices.filter((d) =>
@@ -2040,6 +2358,7 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
                         </div>
                       </div>
                       {m.description ? <p className="text-xs opacity-65 m-0">{m.description}</p> : null}
+                      <MachineContextFields machine={m} busy={busy} act={act} />
                       {m.sync?.error
                         ? <FailurePanel machineId={m.id} error={m.sync.error} zigbeeUrl={initial.zigbeeUrl} act={act} />
                         : null}
@@ -2084,6 +2403,20 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
               onSelectedTokensChange={setSelectedTokens}
               onClear={clearFilter}
             />
+            {enabledTrajectories.length > 0
+              ? (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    className={TW_BTN}
+                    disabled={busy}
+                    onClick={() => void disableAllTrajectories()}
+                  >
+                    Disable all ({enabledTrajectories.length})
+                  </button>
+                </div>
+              )
+              : null}
             {snapshot.trajectories.length === 0
               ? (
                 <div className={TW_CARD}>
@@ -2146,6 +2479,7 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
                         </div>
                       </div>
                       {m.description ? <p className="text-xs opacity-65 m-0">{m.description}</p> : null}
+                      <MachineContextFields machine={m} busy={busy} act={act} />
                       <StateBoxes parent={m.definition} activeValue={m.stateValue} />
                     </article>
                   ))}

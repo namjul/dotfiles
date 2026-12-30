@@ -138,12 +138,24 @@ export interface ControlSyncView {
   readonly error: ControlSyncError | undefined;
 }
 
+export type ContextScalarType = "integer" | "number" | "boolean" | "string";
+
+export interface ContextFieldSchema {
+  readonly key: string;
+  readonly type: ContextScalarType;
+  readonly label: string;
+  readonly minimum?: number | undefined;
+  readonly maximum?: number | undefined;
+  readonly enumValues?: ReadonlyArray<string> | undefined;
+}
+
 export interface MachineView {
   readonly id: MachineId;
   readonly kind: MachineKind;
   readonly description: string;
   readonly stateValue: unknown;
   readonly stateLabel: string;
+  readonly context: Readonly<Record<string, unknown>> | undefined;
   readonly sync: ControlSyncView | undefined;
   readonly enabled: boolean | undefined;
   readonly control: ControlSpec | undefined;
@@ -192,6 +204,10 @@ export interface MachineNotFoundError extends Typed<"MachineNotFound"> {
   readonly id: string;
 }
 
+export interface InvalidEventError extends Typed<"InvalidEvent"> {
+  readonly message: string;
+}
+
 export interface StorageError extends Typed<"StorageError"> {
   readonly message: string;
 }
@@ -200,6 +216,7 @@ export type MachineError =
   | InvalidMachineIdError
   | InvalidMachineYamlError
   | MachineNotFoundError
+  | InvalidEventError
   | StorageError;
 
 export interface BrokerConnection {
@@ -247,6 +264,8 @@ const formatMachineError = (error: MachineError): string => {
       return error.message;
     case "MachineNotFound":
       return `Machine "${error.kind}/${error.id}" not found`;
+    case "InvalidEvent":
+      return error.message;
     case "StorageError":
       return error.message;
   }
@@ -1011,6 +1030,101 @@ const formatStateValue = (value: unknown): string =>
       ? Object.entries(value).map(([k, v]) => `${k}.${formatStateValue(v)}`).join(" + ")
       : String(value);
 
+const INTEGER_RE = /^-?\d+$/;
+
+export const extractContextSchema = (definition: MachineJSON): ReadonlyArray<ContextFieldSchema> => {
+  const schemas = isPlainObject(definition.schemas) ? definition.schemas : undefined;
+  const ctxSchema = schemas !== undefined && isPlainObject(schemas.context) ? schemas.context : undefined;
+  const props = ctxSchema !== undefined && isPlainObject(ctxSchema.properties) ? ctxSchema.properties : undefined;
+  if (props === undefined) return [];
+
+  const fields: ContextFieldSchema[] = [];
+  for (const [key, rawProp] of Object.entries(props)) {
+    if (!isPlainObject(rawProp)) continue;
+    const rawType = rawProp.type;
+    if (rawType !== "integer" && rawType !== "number" && rawType !== "boolean" && rawType !== "string") {
+      continue;
+    }
+    const enumValues = rawType === "string" && Array.isArray(rawProp.enum)
+      ? rawProp.enum.filter((v): v is string => typeof v === "string")
+      : undefined;
+    fields.push({
+      key,
+      type: rawType,
+      label: typeof rawProp.title === "string" && rawProp.title.trim().length > 0
+        ? rawProp.title.trim()
+        : formatDeviceLabel(key),
+      ...(typeof rawProp.minimum === "number" && Number.isFinite(rawProp.minimum) ? { minimum: rawProp.minimum } : {}),
+      ...(typeof rawProp.maximum === "number" && Number.isFinite(rawProp.maximum) ? { maximum: rawProp.maximum } : {}),
+      ...(enumValues !== undefined && enumValues.length > 0 ? { enumValues } : {}),
+    });
+  }
+  return fields;
+};
+
+export const parseContextScalar = (
+  field: ContextFieldSchema,
+  raw: unknown,
+): Result<number | boolean | string, string> => {
+  switch (field.type) {
+    case "integer": {
+      let n: number;
+      if (typeof raw === "number") {
+        n = raw;
+      } else if (typeof raw === "string" && INTEGER_RE.test(raw.trim())) {
+        n = Number(raw.trim());
+      } else {
+        return err(`${field.label} must be an integer`);
+      }
+      if (!Number.isSafeInteger(n)) {
+        return err(`${field.label} must be an integer`);
+      }
+      if (field.minimum !== undefined && n < field.minimum) {
+        return err(`${field.label} must be at least ${field.minimum}`);
+      }
+      if (field.maximum !== undefined && n > field.maximum) {
+        return err(`${field.label} must be at most ${field.maximum}`);
+      }
+      return ok(n);
+    }
+    case "number": {
+      let n: number;
+      if (typeof raw === "number") {
+        n = raw;
+      } else if (typeof raw === "string" && raw.trim().length > 0) {
+        n = Number(raw.trim());
+      } else {
+        return err(`${field.label} must be a number`);
+      }
+      if (!Number.isFinite(n)) {
+        return err(`${field.label} must be a finite number`);
+      }
+      if (field.minimum !== undefined && n < field.minimum) {
+        return err(`${field.label} must be at least ${field.minimum}`);
+      }
+      if (field.maximum !== undefined && n > field.maximum) {
+        return err(`${field.label} must be at most ${field.maximum}`);
+      }
+      return ok(n);
+    }
+    case "boolean": {
+      if (typeof raw === "boolean") return ok(raw);
+      if (raw === "true") return ok(true);
+      if (raw === "false") return ok(false);
+      return err(`${field.label} must be a boolean`);
+    }
+    case "string": {
+      if (typeof raw !== "string") {
+        return err(`${field.label} must be a string`);
+      }
+      if (field.enumValues !== undefined && !field.enumValues.includes(raw)) {
+        return err(`${field.label} must be one of: ${field.enumValues.join(", ")}`);
+      }
+      return ok(raw);
+    }
+  }
+};
+
 const detectEnabled = (definition: MachineJSON, stateValue: unknown): boolean | undefined => {
   if (!isPlainObject(definition.states) || !("disabled" in definition.states) || !("enabled" in definition.states)) {
     return undefined;
@@ -1429,7 +1543,8 @@ export const createEngine = (deps: EngineDeps) => {
   };
 
   const toView = (entry: ManagedMachine): MachineView => {
-    const stateValue = entry.actor.getSnapshot().value;
+    const snap = entry.actor.getSnapshot();
+    const stateValue = snap.value;
     const confirmed = entry.control ? deviceStates.get(entry.control.device) : undefined;
     return {
       id: entry.id,
@@ -1437,6 +1552,7 @@ export const createEngine = (deps: EngineDeps) => {
       description: entry.definition.description ?? "",
       stateValue,
       stateLabel: formatStateValue(stateValue),
+      context: isPlainObject(snap.context) ? { ...snap.context } : undefined,
       sync: entry.kind === "coupling" ? reconciler.getView(entry.id, confirmed) : undefined,
       enabled: detectEnabled(entry.definition, stateValue),
       control: entry.control,
@@ -1559,18 +1675,29 @@ export const createEngine = (deps: EngineDeps) => {
       kind: MachineKind,
       id: string,
       event: Readonly<Record<string, unknown>> & { readonly type: string },
-    ): Result<MachineView, MachineNotFoundError> => {
+    ): Result<MachineView, MachineNotFoundError | InvalidEventError> => {
       const entry = managed.get(keyOf(kind, id));
       if (entry === undefined) {
         return err({ type: "MachineNotFound", kind, id });
       }
-      logEvent.info(`${kind}/${id} <-`, JSON.stringify(event));
+      let normalizedEvent = event;
+      if (event.type === "ui:set" && typeof event.key === "string") {
+        const field = extractContextSchema(entry.definition).find((f) => f.key === event.key);
+        if (field !== undefined) {
+          const parsed = parseContextScalar(field, event.value);
+          if (!parsed.ok) {
+            return err({ type: "InvalidEvent", message: parsed.error });
+          }
+          normalizedEvent = { ...event, value: parsed.value };
+        }
+      }
+      logEvent.info(`${kind}/${id} <-`, JSON.stringify(normalizedEvent));
       batchNotify(() => {
-        if (kind === "coupling" && event.type === "sync:dismiss") {
+        if (kind === "coupling" && normalizedEvent.type === "sync:dismiss") {
           reconciler.dismiss(id);
         } else {
           clearOnlyWhenOnForMachine(keyOf(kind, id));
-          sendToActor(entry.actor, event);
+          sendToActor(entry.actor, normalizedEvent);
         }
         notify();
       });
@@ -1813,7 +1940,7 @@ const createApi = (engine: SmarthomeEngine) =>
       );
       return res.ok
         ? c.json({ ...res.value, snapshot: engine.getSnapshot() })
-        : c.json({ error: formatMachineError(res.error) }, 404);
+        : c.json({ error: formatMachineError(res.error) }, res.error.type === "InvalidEvent" ? 400 : 404);
     })
     .put("/machines/:kind/:id", async (c) => {
       const kind = MachineKind.fromUnknown(c.req.param("kind"));
