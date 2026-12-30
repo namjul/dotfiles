@@ -8,6 +8,7 @@ SYNCTHING_VERSION = "2.1.6"
 [bootstrap.files."/etc/caddy/conf.d/syncthing.caddy"]
 source = "caddyfile"
 template = true
+notify = ["caddy"]
 
 [bootstrap.files."/root/.config/health/config/syncthing.yaml"]
 source = "health.yaml"

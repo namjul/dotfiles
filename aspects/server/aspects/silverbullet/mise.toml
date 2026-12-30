@@ -7,6 +7,7 @@ SILVERBULLET_VERSION = "3.0.1"
 [bootstrap.files."/etc/caddy/conf.d/silverbullet.caddy"]
 source = "caddyfile"
 template = true
+notify = ["caddy"]
 
 [bootstrap.files."/root/.config/health/config/silverbullet.yaml"]
 source = "health.yaml"

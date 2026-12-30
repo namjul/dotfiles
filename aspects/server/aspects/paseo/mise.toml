@@ -1,11 +1,13 @@
 # Loaded via aspects/server/.mise/conf.d/paseo -> this folder (config_root).
 
 [vars]
-PASEO_VERSION = "latest"
+# renovate: datasource=docker depName=ghcr.io/getpaseo/paseo
+PASEO_VERSION = "0.23.2"
 
 [bootstrap.files."/etc/caddy/conf.d/paseo.caddy"]
 source = "caddyfile"
 template = true
+notify = ["caddy"]
 
 [bootstrap.files."/root/.config/coredns/conf.d/paseo.conf"]
 source = "dns.conf"
@@ -89,6 +91,7 @@ XDG_CONFIG_HOME={{ vars.XDG_CONFIG_HOME }}
 XDG_DATA_HOME={{ vars.XDG_DATA_HOME }}
 HOMELAB_GID={{ exec(command='getent group homelab | cut -d: -f3') }}
 PASEO_VERSION={{ vars.PASEO_VERSION }}
+PASEO_DOCKERFILE_SHA256={{ exec(command='sha256sum "' ~ config_root ~ '/Dockerfile" | cut -c1-12') }}
 PASEO_HOSTNAMES=paseo.{{ vars.DNS_DOMAIN }}
 """
 
@@ -98,6 +101,7 @@ files = ["compose.yaml"]
 env_files = ["/root/.config/paseo/compose.env"]
 project_name = "paseo"
 state = "running"
-build = "always"
+build = "auto"
+pull = "never"
 remove_orphans = true
 depends_on = ["service:docker"]

@@ -7,6 +7,7 @@ NOGON_VERSION = "v0.22.0"
 [bootstrap.files."/etc/caddy/conf.d/nogon.caddy"]
 source = "caddyfile"
 template = true
+notify = ["caddy"]
 
 [bootstrap.files."/root/.config/health/config/nogon.yaml"]
 source = "health.yaml"

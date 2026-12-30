@@ -12,9 +12,6 @@ services:
       - "127.0.0.1:9200:9200"
     dns:
       - "${DNS_SERVER_IP:?}"
-    env_file:
-      - path: ${XDG_CONFIG_HOME}/opencloud/secrets.env
-        required: false
     # Hard cgroup cap contains both heap and page-cache spikes; GOMEMLIMIT keeps
     # Go GC below it so the container does not hit the cgroup OOM ceiling.
     mem_limit: 8g

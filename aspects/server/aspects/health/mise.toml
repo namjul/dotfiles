@@ -9,6 +9,7 @@ DNS_SERVER_IP = "100.121.171.33"
 [bootstrap.files."/etc/caddy/conf.d/health.caddy"]
 source = "caddyfile"
 template = true
+notify = ["caddy"]
 
 [bootstrap.files."/root/.config/health/config/00-base.yaml"]
 source = "config.yaml"

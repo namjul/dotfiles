@@ -43,6 +43,7 @@ mode = "2750"
 [bootstrap.files."/etc/caddy/conf.d/mail.caddy"]
 source = "caddyfile"
 template = true
+notify = ["caddy"]
 
 [bootstrap.files."/root/.config/mail/env"]
 template = true

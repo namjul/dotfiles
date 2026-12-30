@@ -15,6 +15,7 @@ SMARTHOME_LON = "16.3738"
 [bootstrap.files."/etc/caddy/conf.d/smarthome.caddy"]
 source = "caddyfile"
 template = true
+notify = ["caddy"]
 
 [bootstrap.files."/root/.config/health/config/smarthome.yaml"]
 source = "health.yaml"

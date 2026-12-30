@@ -16,6 +16,7 @@ mode = "0755"
 [bootstrap.files."/etc/caddy/conf.d/index.caddy"]
 source = "caddyfile"
 template = true
+notify = ["caddy"]
 
 [bootstrap.files."/root/.config/health/config/index.yaml"]
 source = "health.yaml"

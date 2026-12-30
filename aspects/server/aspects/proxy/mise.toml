@@ -14,6 +14,7 @@ notify = ["proxy"]
 [bootstrap.files."/etc/caddy/conf.d/proxy.caddy"]
 source = "caddyfile"
 template = true
+notify = ["caddy"]
 
 [bootstrap.files."/root/.config/health/config/proxy.yaml"]
 source = "health.yaml"

@@ -1,6 +1,7 @@
 services:
   paseo:
     container_name: paseo
+    image: paseo-local:${PASEO_VERSION:?}-${PASEO_DOCKERFILE_SHA256:?}
     build:
       context: .
       dockerfile: Dockerfile

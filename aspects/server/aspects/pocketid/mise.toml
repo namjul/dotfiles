@@ -7,6 +7,7 @@ POCKETID_VERSION = "v3.1.0"
 [bootstrap.files."/etc/caddy/conf.d/pocketid.caddy"]
 source = "caddyfile"
 template = true
+notify = ["caddy"]
 
 [bootstrap.files."/root/.config/health/config/pocketid.yaml"]
 source = "health.yaml"

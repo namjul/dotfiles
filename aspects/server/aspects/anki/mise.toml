@@ -9,6 +9,7 @@ ANKI_VERSION = "24.06.3"
 [bootstrap.files."/etc/caddy/conf.d/anki.caddy"]
 source = "caddyfile"
 template = true
+notify = ["caddy"]
 
 [bootstrap.files."/root/.config/health/config/anki.yaml"]
 source = "health.yaml"

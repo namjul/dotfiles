@@ -7,6 +7,7 @@ RENOVATE_VERSION = "45.28.5"
 [bootstrap.files."/etc/caddy/conf.d/renovate.caddy"]
 source = "caddyfile"
 template = true
+notify = ["caddy"]
 
 [bootstrap.directories."/root/.config/renovate"]
 mode = "0700"

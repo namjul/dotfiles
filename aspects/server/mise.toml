@@ -44,12 +44,17 @@ user = "root"
 run = '''
 #!/bin/sh
 set -eu
-echo 'unattended-upgrades unattended-upgrades/enable_auto_updates boolean true' | debconf-set-selections
-usermod -aG homelab root 2>/dev/null || true
+if ! debconf-show unattended-upgrades 2>/dev/null | grep -q 'enable_auto_updates: true'; then
+  echo 'unattended-upgrades unattended-upgrades/enable_auto_updates boolean true' | debconf-set-selections
+fi
+if ! id -nG root | grep -qw homelab; then
+  usermod -aG homelab root
+fi
 '''
 
 [bootstrap.files."/etc/ssh/sshd_config"]
 source = "bootstrap/sshd_config"
+notify = ["ssh"]
 
 [bootstrap.files."/etc/environment"]
 source = "host/etc/environment"
@@ -89,10 +94,12 @@ mode = "0600"
 
 [bootstrap.files."/etc/systemd/system/caddy.service"]
 source = "aspects/caddy/caddy.service"
+notify = ["caddy"]
 
 [bootstrap.files."/etc/caddy/Caddyfile"]
 source = "aspects/caddy/Caddyfile"
 template = true
+notify = ["caddy"]
 
 [bootstrap.directories."/etc/caddy/conf.d"]
 mode = "0755"
@@ -104,13 +111,6 @@ set -eu
 if ! command -v tailscale >/dev/null 2>&1; then
   curl -fsSL https://tailscale.com/install.sh | sh
 fi
-if systemctl is-active --quiet caddy.service; then
-  systemctl daemon-reload
-  if ! systemctl reload caddy.service; then
-    echo 'NOTE: caddy reload failed; trying restart (see journalctl -u caddy.service if this fails)' >&2
-    systemctl restart caddy.service || echo 'NOTE: caddy restart failed; fix config and run: systemctl restart caddy' >&2
-  fi
-fi
 '''
 
 [bootstrap.services.docker]
@@ -121,6 +121,12 @@ on_change = "restart"
 [bootstrap.services.caddy]
 state = "running"
 enabled = true
+on_change = "reload"
+
+[bootstrap.services.ssh]
+state = "running"
+enabled = true
+on_change = "reload"
 
 [bootstrap.services.tailscaled]
 state = "running"
@@ -132,7 +138,6 @@ run = '''
 set -eu
 grep -qE '^(ssh-|sk-|ecdsa-)' /root/.ssh/authorized_keys
 sshd -t
-systemctl restart ssh.service
 '''
 
 [bootstrap.linux.firewall]
@@ -140,6 +145,7 @@ backend = "auto"
 state = "enabled"
 default_incoming = "deny"
 default_outgoing = "allow"
+exclusive = true
 allow_lockout = true
 
 [[bootstrap.linux.firewall.rules]]
@@ -256,7 +262,15 @@ if [[ -s "$cmdline_file" ]]; then
       mv "$tmp_cmdline" "$cmdline_file"
       echo "cmdline -> enabled memory cgroups"
     fi
-    if [[ " $(cat /proc/cmdline) " == *" cgroup_disable=memory "* ]] || ! grep -Eq '^memory[[:space:]].*[[:space:]]1$' /proc/cgroups; then
+    # Pi 5 firmware always prepends cgroup_disable=memory to /proc/cmdline even when
+    # cmdline.txt overrides it, and cgroup v2 exposes memory in cgroup.controllers.
+    memory_cgroup_active=0
+    if [[ -r /sys/fs/cgroup/cgroup.controllers ]]; then
+      grep -qw memory /sys/fs/cgroup/cgroup.controllers && memory_cgroup_active=1
+    elif grep -Eq '^memory[[:space:]].*[[:space:]]1$' /proc/cgroups 2>/dev/null; then
+      memory_cgroup_active=1
+    fi
+    if [[ "$memory_cgroup_active" -eq 0 ]]; then
       if [[ ! -f /var/run/reboot-required ]] || ! grep -q 'memory cgroups' /var/run/reboot-required; then
         echo "*** System restart required (memory cgroups) ***" >> /var/run/reboot-required
       fi
