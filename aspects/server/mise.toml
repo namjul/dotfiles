@@ -234,6 +234,7 @@ mise bootstrap remote homelab --remote-env homelab --yes -q
 
 [tasks.bootstrap]
 description = 'Post-bootstrap host settings that files, packages and services cannot express'
+quiet = true
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
