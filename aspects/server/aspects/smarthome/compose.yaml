@@ -40,6 +40,7 @@ services:
       ZIGBEE2MQTT_CONFIG_FRONTEND_URL: "${ZIGBEE2MQTT_FRONTEND_URL:?}"
       ZIGBEE2MQTT_CONFIG_SERIAL_PORT: "/dev/ttyACM0"
       ZIGBEE2MQTT_CONFIG_SERIAL_ADAPTER: "${ZIGBEE_ADAPTER:?}"
+      ZIGBEE2MQTT_CONFIG_DEVICE_OPTIONS: '{"retain":true}'
       Z2M_ONBOARD_NO_REDIRECT: "1"
     volumes:
       - ${XDG_DATA_HOME}/smarthome/zigbee2mqtt:/app/data

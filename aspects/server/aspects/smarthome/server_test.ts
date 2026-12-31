@@ -267,8 +267,8 @@ const createInMemoryBroker = (opts: { readonly autoConnect?: boolean | undefined
     subscribed,
     published,
     getConnectCount: (): number => connectCount,
-    deliver: (topic: string, data: unknown): void => {
-      handlers?.onMessage(topic, new TextEncoder().encode(JSON.stringify(data)));
+    deliver: (topic: string, data: unknown, retained = false): void => {
+      handlers?.onMessage(topic, new TextEncoder().encode(JSON.stringify(data)), retained);
     },
     triggerConnect: (): void => handlers?.onConnect(),
     triggerClose: (): void => handlers?.onClose(),
@@ -971,6 +971,96 @@ Deno.test("Engine broker lifecycle enforces loading -> connecting -> subscribing
     await new Promise((r) => setTimeout(r, 15));
     assertEquals(engine.getBrokerState(), "connected", "clean reconnect re-subscribes and reaches connected");
     assertEquals(broker.subscribed.length, 3, "re-subscribes all 3 Z2M topics on reconnect");
+  } finally {
+    await Deno.remove(dataDir, { recursive: true });
+  }
+});
+
+Deno.test("Engine hydrates retained device states after SUBACK and strips retained remote actions", async () => {
+  const dataDir = await Deno.makeTempDir({ prefix: "smarthome-retained-test-" });
+  // 23:15 Vienna (late night / evening) so the trajectory is immediately active on boot.
+  const startMillis = Evolu.Millis.orThrow(Date.parse("2026-12-31T23:15:00+01:00"));
+  const time = Evolu.testCreateTime({ startAt: startMillis });
+  const { console: testConsole, getLogs } = createBufferedConsole({ time }, { native: false });
+
+  await Deno.mkdir(`${dataDir}/trajectories`, { recursive: true });
+  await Deno.mkdir(`${dataDir}/couplings`, { recursive: true });
+  await Deno.writeTextFile(`${dataDir}/trajectories/studio_light_floalt_evening.yaml`, STUDIO_EVENING_YAML);
+  await Deno.writeTextFile(
+    `${dataDir}/couplings/remote_toggle.yaml`,
+    `id: remote_toggle
+meta:
+  kind: coupling
+initial: ready
+states:
+  ready:
+    on:
+      mqtt:studio_switch:
+        matches:
+          action: toggle
+        actions:
+          - type: publish
+            params:
+              device: studio_light_floalt
+              payload:
+                state: TOGGLE
+`,
+  );
+
+  const broker = createInMemoryBroker({ autoConnect: true });
+  broker.setHoldSubscribe(true);
+
+  try {
+    using engine = createEngine({
+      time,
+      console: testConsole,
+      getLogs,
+      dataDir,
+      confirmDelay: "60ms",
+      revertDelay: "60ms",
+      transport: broker.transport,
+    });
+
+    assert((await engine.start()).ok, "starts engine with persisted trajectory and remote coupling");
+    assertEquals(engine.getBrokerState(), "subscribing", "pauses in subscribing while SUBACK pending");
+
+    // Simulate Mosquitto delivering retained states right as subscriptions are acknowledged.
+    broker.deliver(
+      "zigbee2mqtt/studio_light_floalt",
+      { state: "ON", color_temp: 336, brightness: 254 },
+      true,
+    );
+    broker.deliver(
+      "zigbee2mqtt/studio_switch",
+      { action: "toggle", action_duration: 0.4, battery: 40, linkquality: 61 },
+      true,
+    );
+
+    // State cache is hydrated immediately, with transient action fields stripped, without publishing before connected.
+    assertEquals(engine.getDeviceStates().studio_light_floalt?.state, "ON", "caches retained light state");
+    assertEquals(engine.getDeviceStates().studio_switch?.battery, 40, "keeps persistent remote fields");
+    assertEquals(engine.getDeviceStates().studio_switch?.action, undefined, "strips retained action");
+    assertEquals(engine.getDeviceStates().studio_switch?.action_duration, undefined, "strips retained action_*");
+    assertEquals(broker.published.length, 0, "defers machine publish until connected");
+
+    // Once SUBACK completes, queued retained state flushes to trajectories without replaying the retained button action.
+    broker.releaseSub();
+    await new Promise((r) => setTimeout(r, 15));
+    assertEquals(engine.getBrokerState(), "connected", "reaches connected after SUBACK");
+    assertEquals(
+      broker.published,
+      [{ topic: "zigbee2mqtt/studio_light_floalt/set", payload: { color_temp: 454, transition: 60 } }],
+      "trajectory warms ON light from retained state without re-triggering retained remote toggle",
+    );
+
+    // A live (non-retained) button press still triggers the coupling normally.
+    broker.deliver("zigbee2mqtt/studio_switch", { action: "toggle", battery: 40 }, false);
+    await new Promise((r) => setTimeout(r, 15));
+    assertEquals(
+      broker.published.at(-1),
+      { topic: "zigbee2mqtt/studio_light_floalt/set", payload: { state: "TOGGLE" } },
+      "live non-retained remote action still dispatches normally",
+    );
   } finally {
     await Deno.remove(dataDir, { recursive: true });
   }

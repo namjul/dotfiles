@@ -229,7 +229,7 @@ export interface BrokerTransportHandlers {
   readonly onConnect: () => void;
   readonly onClose: () => void;
   readonly onError: (message: string) => void;
-  readonly onMessage: (topic: string, message: Uint8Array) => void;
+  readonly onMessage: (topic: string, message: Uint8Array, retained?: boolean) => void;
 }
 
 export interface BrokerTransport {
@@ -547,6 +547,13 @@ const decodeZ2mMessage = (
     return { type: "device_state", device, patch: decoded.value };
   }
   return undefined;
+};
+
+const stripRetainedEphemeralFields = (
+  patch: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> => {
+  const entries = Object.entries(patch).filter(([key]) => key !== "action" && !key.startsWith("action_"));
+  return Object.fromEntries(entries);
 };
 
 const encodeZ2mCommand = (
@@ -1190,6 +1197,10 @@ export const createEngine = (deps: EngineDeps) => {
   const deviceStates = new Map<string, Record<string, unknown>>();
   // Deduplicates repeated onlyWhenOn publishes during multi-second Zigbee transitions.
   const lastOnlyWhenOn = new Map<string, string>();
+  const pendingSubscribingEvents: Array<{
+    readonly device: string;
+    readonly patch: Readonly<Record<string, unknown>>;
+  }> = [];
   const listeners = new Set<() => void>();
   const bootId = crypto.randomUUID();
   let discoveredDevices: ReadonlyArray<DiscoveredDevice> = [];
@@ -1322,7 +1333,7 @@ export const createEngine = (deps: EngineDeps) => {
     }
   };
 
-  const handleInboundMessage = (topic: string, payload: Uint8Array): void => {
+  const handleInboundMessage = (topic: string, payload: Uint8Array, retained = false): void => {
     const known = Array.from(new Set([...discoveredDevices.map((d) => d.friendlyName), ...deviceStates.keys()]));
     const decoded = decodeZ2mMessage(topic, payload, known);
     if (decoded === undefined) return;
@@ -1344,18 +1355,25 @@ export const createEngine = (deps: EngineDeps) => {
           notify();
         });
         return;
-      case "device_state":
+      case "device_state": {
+        const patch = retained ? stripRetainedEphemeralFields(decoded.patch) : decoded.patch;
+        if (Object.keys(patch).length === 0) return;
         batchNotify(() => {
-          deviceStates.set(decoded.device, { ...(deviceStates.get(decoded.device) ?? {}), ...decoded.patch });
-          logMqttRx.info(`<- ${topic}`, JSON.stringify(decoded.patch));
-          if (decoded.patch.state === "OFF") {
+          deviceStates.set(decoded.device, { ...(deviceStates.get(decoded.device) ?? {}), ...patch });
+          logMqttRx.info(`<- ${topic}${retained ? " (retained)" : ""}`, JSON.stringify(patch));
+          if (patch.state === "OFF") {
             clearOnlyWhenOnForDevice(decoded.device);
           }
-          reconciler.onDeviceState(decoded.device, decoded.patch);
-          dispatchMachines({ ...decoded.patch, type: `mqtt:${decoded.device}` });
+          reconciler.onDeviceState(decoded.device, patch);
+          if (getBrokerState() === "connected") {
+            dispatchMachines({ ...patch, type: `mqtt:${decoded.device}` });
+          } else {
+            pendingSubscribingEvents.push({ device: decoded.device, patch });
+          }
           notify();
         });
         return;
+      }
     }
   };
 
@@ -1417,6 +1435,19 @@ export const createEngine = (deps: EngineDeps) => {
     if (next === "disconnected") logConn.warn(`${prevBrokerState} -> ${next}`);
     else logConn.info(`${prevBrokerState} -> ${next}`);
     prevBrokerState = next;
+    if (next === "connected" && pendingSubscribingEvents.length > 0) {
+      const queued = pendingSubscribingEvents.splice(0);
+      batchNotify(() => {
+        for (const item of queued) {
+          dispatchMachines({ ...item.patch, type: `mqtt:${item.device}` });
+        }
+        notify();
+      });
+      return;
+    }
+    if (next === "disconnected") {
+      pendingSubscribingEvents.length = 0;
+    }
     notify();
   });
   brokerActor.start();
@@ -2022,7 +2053,7 @@ const createMqttTransport = (brokerUrl: string): BrokerTransport => ({
     mqttClient.on("error", (cause) => handlers.onError(cause.message));
     mqttClient.on("close", handlers.onClose);
     mqttClient.on("connect", handlers.onConnect);
-    mqttClient.on("message", handlers.onMessage);
+    mqttClient.on("message", (topic, message, packet) => handlers.onMessage(topic, message, packet.retain));
     return {
       subscribe: async (topic: string): Promise<void> => {
         await mqttClient.subscribeAsync(topic);
