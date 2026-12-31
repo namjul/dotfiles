@@ -3006,7 +3006,7 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
   };
 
   const grouped = useMemo(() => groupCouplingsByDevice(snapshot.couplings), [snapshot.couplings]);
-  const controlTokens = useMemo(
+  const couplingTokens = useMemo(
     () =>
       collectFilterTokens([
         ...grouped.groups.map((g) => g.device),
@@ -3135,10 +3135,10 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
           </div>
         </header>
 
-        <Tabs.Root defaultValue="controls" className="grid grid-cols-1 gap-5 sm:gap-6 min-w-0">
+        <Tabs.Root defaultValue="couplings" className="grid grid-cols-1 gap-5 sm:gap-6 min-w-0">
           <Tabs.List className="sticky top-0 z-20 -mx-4 px-4 sm:static sm:mx-0 sm:px-0 bg-white/95 dark:bg-neutral-950/95 backdrop-blur-xs flex flex-wrap gap-1 border-b border-neutral-200 dark:border-neutral-800">
-            <Tabs.Trigger value="controls" className={TAB_TRIGGER_CLS}>
-              <span>Controls</span>
+            <Tabs.Trigger value="couplings" className={TAB_TRIGGER_CLS}>
+              <span>Couplings</span>
               <span className="font-mono text-xs opacity-55">{grouped.groups.length + grouped.ungrouped.length}</span>
             </Tabs.Trigger>
             <Tabs.Trigger value="trajectories" className={TAB_TRIGGER_CLS}>
@@ -3155,9 +3155,9 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
             </Tabs.Trigger>
           </Tabs.List>
 
-          <Tabs.Content value="controls" className="grid grid-cols-1 gap-6 min-w-0">
+          <Tabs.Content value="couplings" className="grid grid-cols-1 gap-6 min-w-0">
             <TokenFilterBar
-              tokens={controlTokens}
+              tokens={couplingTokens}
               query={filterQuery}
               selectedTokens={selectedTokens}
               shownCount={filteredGroups.length + filteredUngrouped.length}
@@ -3169,7 +3169,7 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
             {grouped.groups.length === 0 && grouped.ungrouped.length === 0
               ? (
                 <div className={TW_CARD}>
-                  <p className="text-sm font-medium m-0">No active device controls yet</p>
+                  <p className="text-sm font-medium m-0">No active couplings yet</p>
                   <p className="text-xs opacity-65 m-0">
                     Pick a discovered device control below, or create a custom coupling.
                   </p>
@@ -3187,7 +3187,7 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
               : filteredGroups.length === 0 && filteredUngrouped.length === 0
               ? (
                 <div className={TW_CARD}>
-                  <p className="text-sm font-medium m-0">No matching controls</p>
+                  <p className="text-sm font-medium m-0">No matching couplings</p>
                   <div>
                     <button type="button" className={TW_BTN} onClick={clearFilter}>
                       Clear filter
