@@ -9,6 +9,7 @@ import {
   computeToggleNext,
   createDialogMachine,
   dedupePresets,
+  type EventSourceLike,
   extractMachineContextFields,
   extractMachineEventActions,
   formatControlShortLabel,
@@ -26,6 +27,7 @@ import {
   selectEnumControlKind,
   shouldShowSyncBadge,
   sliderMachine,
+  startEventStream,
   streamMachine,
   summarizeTrajectory,
   summarizeTransitions,
@@ -993,6 +995,17 @@ Deno.test("Client controller enforces monotonic snapshots, control display, slid
   assertEquals(applySnapshot(baseSnap, { ...baseSnap, seq: 5 }).seq, 5, "ignores duplicate snapshot seq");
   assertEquals(applySnapshot(baseSnap, undefined).seq, 5, "ignores undefined snapshot");
   assertEquals(applySnapshot(baseSnap, { ...baseSnap, seq: 6 }).seq, 6, "accepts strictly newer snapshot seq");
+  const bootedSnap: LiveStateSnapshot = { ...baseSnap, bootId: "boot-a", seq: 50 };
+  assertEquals(
+    applySnapshot(bootedSnap, { ...bootedSnap, bootId: "boot-a", seq: 1 }).seq,
+    50,
+    "ignores lower seq within same server boot",
+  );
+  assertEquals(
+    applySnapshot(bootedSnap, { ...bootedSnap, bootId: "boot-b", seq: 1 }).seq,
+    1,
+    "accepts lower seq when server bootId changes after restart",
+  );
 
   assertEquals(
     formatHeaderStatus(baseSnap, "live"),
@@ -1000,9 +1013,14 @@ Deno.test("Client controller enforces monotonic snapshots, control display, slid
     "formats live header status without stream suffix",
   );
   assertEquals(
+    formatHeaderStatus(baseSnap, "connecting"),
+    "Europe/Vienna 20:00 · sunset 16:00 · broker connected · live updates connecting",
+    "appends connecting state when not live",
+  );
+  assertEquals(
     formatHeaderStatus(baseSnap, "reconnecting"),
-    "Europe/Vienna 20:00 · sunset 16:00 · broker connected · stream reconnecting",
-    "appends stream state when not live",
+    "Europe/Vienna 20:00 · sunset 16:00 · broker connected · live updates reconnecting",
+    "appends reconnecting state when degraded",
   );
 
   const toggleMachine: MachineView = {
@@ -1062,6 +1080,130 @@ Deno.test("Client controller enforces monotonic snapshots, control display, slid
   streamActor.send({ type: "stream:message" });
   assertEquals(streamActor.getSnapshot().value, "live", "stream recovers to live on message");
   streamActor.stop();
+
+  // startEventStream: backoff on CLOSED/error, ping resets watchdog, wake reconnects stale mobile tabs
+  interface FakeSource extends EventSourceLike {
+    readyState: number;
+    closed: boolean;
+    emit: (type: string, data?: string) => void;
+  }
+  interface ScheduledTimer {
+    readonly id: number;
+    readonly ms: number;
+    readonly fn: () => void;
+    cancelled: boolean;
+  }
+  const sources: FakeSource[] = [];
+  const timers: ScheduledTimer[] = [];
+  const events: string[] = [];
+  let fakeNow = 10_000;
+  let nextTimerId = 1;
+
+  const createFakeSource = (): FakeSource => {
+    const listeners = new Map<string, Array<(ev: Event) => void>>();
+    const src: FakeSource = {
+      readyState: 0,
+      closed: false,
+      addEventListener: (type, listener) => {
+        const list = listeners.get(type) ?? [];
+        list.push(listener);
+        listeners.set(type, list);
+      },
+      close: () => {
+        src.closed = true;
+        src.readyState = 2;
+      },
+      emit: (type, data) => {
+        const ev = data !== undefined ? new MessageEvent(type, { data }) : new Event(type);
+        for (const fn of listeners.get(type) ?? []) fn(ev);
+      },
+    };
+    sources.push(src);
+    return src;
+  };
+
+  const latestActiveTimer = (ms: number): ScheduledTimer | undefined =>
+    [...timers].reverse().find((t) => !t.cancelled && t.ms === ms);
+
+  const ctrl = startEventStream({
+    url: "/api/events",
+    createSource: createFakeSource,
+    setTimer: (fn, ms) => {
+      const entry: ScheduledTimer = { id: nextTimerId++, ms, fn, cancelled: false };
+      timers.push(entry);
+      return entry;
+    },
+    clearTimer: (handle) => {
+      (handle as ScheduledTimer).cancelled = true;
+    },
+    now: () => fakeNow,
+    retryBaseMs: 1_000,
+    retryMaxMs: 4_000,
+    staleMs: 45_000,
+    wakeStaleMs: 35_000,
+    onOpen: () => events.push("open"),
+    onError: () => events.push("error"),
+    onMessage: (data) => events.push(`msg:${data}`),
+  });
+
+  assertEquals(sources.length, 1, "opens initial EventSource immediately");
+  sources[0]!.readyState = 2;
+  sources[0]!.emit("error");
+  assertEquals(sources[0]!.closed, true, "closes failed EventSource even if already CLOSED");
+  assertEquals(events.at(-1), "error", "notifies onError");
+  const retry1 = latestActiveTimer(1_000);
+  assert(retry1 !== undefined, "schedules first retry at base backoff 1000ms");
+  retry1!.fn();
+  assertEquals(sources.length, 2, "opens second EventSource after first backoff");
+
+  sources[1]!.emit("error");
+  const retry2 = latestActiveTimer(2_000);
+  assert(retry2 !== undefined, "doubles backoff on consecutive error (2000ms)");
+  retry2!.fn();
+  assertEquals(sources.length, 3, "opens third EventSource after second backoff");
+
+  sources[2]!.readyState = 1;
+  sources[2]!.emit("open");
+  sources[2]!.emit("state", '{"seq":1}');
+  assertEquals(events.slice(-2), ["open", "msg:{\"seq\":1}"], "delivers open and state events");
+
+  // Wake while live and fresh is a no-op
+  fakeNow += 10_000;
+  ctrl.wake();
+  assertEquals(sources.length, 3, "wake ignores fresh open stream");
+
+  // Ping refreshes activity timestamp
+  fakeNow += 20_000;
+  sources[2]!.emit("ping");
+  fakeNow += 20_000;
+  ctrl.wake();
+  assertEquals(sources.length, 3, "ping keeps stream fresh across wake");
+
+  // Wake after long mobile background pause reconnects stale zombie socket immediately
+  fakeNow += 40_000;
+  ctrl.wake();
+  assertEquals(sources.length, 4, "wake reconnects socket silent past wakeStaleMs");
+  assertEquals(sources[2]!.closed, true, "closes zombie EventSource on wake reconnect");
+
+  // Stale watchdog tears down silent socket and reconnects
+  const watchdog = latestActiveTimer(45_000);
+  assert(watchdog !== undefined, "arms stale watchdog timer");
+  watchdog!.fn();
+  assertEquals(sources.length, 5, "watchdog opens replacement EventSource");
+  assertEquals(sources[3]!.closed, true, "watchdog closes stalled EventSource");
+
+  // reconnectNow cancels pending backoff and opens immediately
+  sources[4]!.emit("error");
+  assert(latestActiveTimer(1_000) !== undefined, "backoff reset to 1000ms after prior open");
+  ctrl.reconnectNow();
+  assertEquals(sources.length, 6, "reconnectNow opens fresh EventSource immediately");
+
+  // dispose cleans up and ignores late events
+  const eventsBeforeDispose = events.length;
+  ctrl.dispose();
+  assertEquals(sources[5]!.closed, true, "dispose closes active EventSource");
+  sources[5]!.emit("state", '{"seq":99}');
+  assertEquals(events.length, eventsBeforeDispose, "ignores events after dispose");
 
   // XState client inspectorDialogMachine: closed -> viewing -> confirmingRemove -> removing -> closed
   const inspActor = createActor(inspectorDialogMachine).start();

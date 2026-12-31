@@ -171,6 +171,7 @@ export interface DeviceStateSummary {
 }
 
 export interface LiveStateSnapshot {
+  readonly bootId?: string;
   readonly seq: number;
   readonly brokerState: BrokerState;
   readonly brokerConnected: boolean;
@@ -1190,6 +1191,7 @@ export const createEngine = (deps: EngineDeps) => {
   // Deduplicates repeated onlyWhenOn publishes during multi-second Zigbee transitions.
   const lastOnlyWhenOn = new Map<string, string>();
   const listeners = new Set<() => void>();
+  const bootId = crypto.randomUUID();
   let discoveredDevices: ReadonlyArray<DiscoveredDevice> = [];
   let seq = 0;
   let notifyDepth = 0;
@@ -1639,6 +1641,7 @@ export const createEngine = (deps: EngineDeps) => {
       }
     }
     return {
+      bootId,
       seq,
       brokerState,
       brokerConnected: brokerState === "connected",

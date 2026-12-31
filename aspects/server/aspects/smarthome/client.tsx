@@ -41,6 +41,164 @@ import type {
 
 export type StreamState = "connecting" | "live" | "reconnecting";
 
+export interface EventSourceLike {
+  readonly readyState: number;
+  addEventListener: (type: string, listener: (ev: Event) => void) => void;
+  close: () => void;
+}
+
+export interface EventStreamOptions {
+  readonly url: string;
+  readonly onOpen: () => void;
+  readonly onMessage: (data: string) => void;
+  readonly onError: () => void;
+  readonly createSource?: (url: string) => EventSourceLike;
+  readonly setTimer?: (fn: () => void, ms: number) => unknown;
+  readonly clearTimer?: (handle: unknown) => void;
+  readonly now?: () => number;
+  readonly retryBaseMs?: number;
+  readonly retryMaxMs?: number;
+  readonly staleMs?: number;
+  readonly wakeStaleMs?: number;
+}
+
+export interface EventStreamController {
+  readonly reconnectNow: () => void;
+  readonly wake: () => void;
+  readonly dispose: () => void;
+}
+
+const EVENT_SOURCE_OPEN = 1;
+const DEFAULT_STREAM_RETRY_BASE_MS = 1_000;
+const DEFAULT_STREAM_RETRY_MAX_MS = 15_000;
+const DEFAULT_STREAM_STALE_MS = 45_000;
+const DEFAULT_STREAM_WAKE_STALE_MS = 35_000;
+
+export const startEventStream = (options: EventStreamOptions): EventStreamController => {
+  const createSource = options.createSource ?? ((url: string): EventSourceLike => new EventSource(url));
+  const setTimer = options.setTimer ?? ((fn: () => void, ms: number): unknown => setTimeout(fn, ms));
+  const clearTimer = options.clearTimer ?? ((handle: unknown): void => clearTimeout(handle as ReturnType<typeof setTimeout>));
+  const now = options.now ?? ((): number => Date.now());
+  const retryBaseMs = options.retryBaseMs ?? DEFAULT_STREAM_RETRY_BASE_MS;
+  const retryMaxMs = options.retryMaxMs ?? DEFAULT_STREAM_RETRY_MAX_MS;
+  const staleMs = options.staleMs ?? DEFAULT_STREAM_STALE_MS;
+  const wakeStaleMs = options.wakeStaleMs ?? DEFAULT_STREAM_WAKE_STALE_MS;
+
+  let disposed = false;
+  let es: EventSourceLike | undefined;
+  let retryTimer: unknown;
+  let staleTimer: unknown;
+  let attempt = 0;
+  let live = false;
+  let lastActivity = now();
+
+  const clearTimers = (): void => {
+    if (retryTimer !== undefined) {
+      clearTimer(retryTimer);
+      retryTimer = undefined;
+    }
+    if (staleTimer !== undefined) {
+      clearTimer(staleTimer);
+      staleTimer = undefined;
+    }
+  };
+
+  const teardown = (): void => {
+    if (es === undefined) return;
+    const prev = es;
+    es = undefined;
+    live = false;
+    prev.close();
+  };
+
+  const scheduleReconnect = (): void => {
+    if (disposed || retryTimer !== undefined) return;
+    const delay = Math.min(retryBaseMs * (2 ** attempt), retryMaxMs);
+    attempt += 1;
+    retryTimer = setTimer(() => {
+      retryTimer = undefined;
+      open();
+    }, delay);
+  };
+
+  const armWatchdog = (): void => {
+    if (staleTimer !== undefined) {
+      clearTimer(staleTimer);
+      staleTimer = undefined;
+    }
+    if (disposed) return;
+    staleTimer = setTimer(() => {
+      staleTimer = undefined;
+      if (disposed) return;
+      teardown();
+      options.onError();
+      open();
+    }, staleMs);
+  };
+
+  const markAlive = (): void => {
+    attempt = 0;
+    live = true;
+    lastActivity = now();
+    armWatchdog();
+  };
+
+  const open = (): void => {
+    if (disposed) return;
+    clearTimers();
+    teardown();
+    lastActivity = now();
+    const next = createSource(options.url);
+    es = next;
+    armWatchdog();
+    next.addEventListener("open", () => {
+      if (disposed || es !== next) return;
+      markAlive();
+      options.onOpen();
+    });
+    next.addEventListener("ping", () => {
+      if (disposed || es !== next) return;
+      markAlive();
+      options.onOpen();
+    });
+    next.addEventListener("state", (ev) => {
+      if (disposed || es !== next) return;
+      markAlive();
+      options.onMessage(String((ev as MessageEvent).data ?? ""));
+    });
+    // Always own reconnection so EventSource.CLOSED (non-200 proxy response or mobile sleep) recovers.
+    next.addEventListener("error", () => {
+      if (disposed || es !== next) return;
+      clearTimers();
+      teardown();
+      options.onError();
+      scheduleReconnect();
+    });
+  };
+
+  open();
+
+  return {
+    reconnectNow: (): void => {
+      if (disposed) return;
+      attempt = 0;
+      open();
+    },
+    wake: (): void => {
+      if (disposed) return;
+      if (!live || es === undefined || es.readyState !== EVENT_SOURCE_OPEN || now() - lastActivity >= wakeStaleMs) {
+        attempt = 0;
+        open();
+      }
+    },
+    dispose: (): void => {
+      disposed = true;
+      clearTimers();
+      teardown();
+    },
+  };
+};
+
 export interface InitialPayload {
   readonly snapshot: LiveStateSnapshot;
   readonly hash: string;
@@ -266,7 +424,14 @@ export const applySnapshot = (
   current: LiveStateSnapshot,
   incoming: LiveStateSnapshot | undefined,
 ): LiveStateSnapshot => {
-  if (incoming === undefined || typeof incoming.seq !== "number" || incoming.seq <= current.seq) {
+  if (incoming === undefined || typeof incoming.seq !== "number") {
+    return current;
+  }
+  const restarted =
+    incoming.bootId !== undefined &&
+    current.bootId !== undefined &&
+    incoming.bootId !== current.bootId;
+  if (!restarted && incoming.seq <= current.seq) {
     return current;
   }
   return incoming;
@@ -465,7 +630,8 @@ export const buildZigbeeDeviceUrl = (
 
 export const formatHeaderStatus = (snapshot: LiveStateSnapshot, streamState: StreamState): string => {
   const base = `${snapshot.world.timeZone} ${snapshot.world.time} · sunset ${snapshot.world.sunset} · broker ${snapshot.brokerState}`;
-  return streamState === "live" ? base : `${base} · stream ${streamState}`;
+  if (streamState === "live") return base;
+  return streamState === "reconnecting" ? `${base} · live updates reconnecting` : `${base} · live updates connecting`;
 };
 
 export const formatCouplingBadge = (machine: MachineView): string => {
@@ -2740,6 +2906,7 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
   const [filterQuery, setFilterQuery] = useState("");
   const [selectedTokens, setSelectedTokens] = useState<ReadonlyArray<string>>([]);
   const prevSnapshotRef = useRef<LiveStateSnapshot>(initial.snapshot);
+  const streamCtrlRef = useRef<EventStreamController | undefined>(undefined);
   const streamState = streamSnap.value as StreamState;
   const busy = inFlight > 0;
   const clearFilter = useCallback((): void => {
@@ -2748,19 +2915,41 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
   }, []);
 
   useEffect(() => {
-    const es = new EventSource("/api/events");
-    es.onopen = () => sendStream({ type: "stream:open" });
-    es.onerror = () => sendStream({ type: "stream:error" });
-    es.addEventListener("state", (ev) => {
-      try {
-        const next = JSON.parse((ev as MessageEvent).data as string) as LiveStateSnapshot;
-        sendStream({ type: "stream:message" });
-        setSnapshot((cur) => applySnapshot(cur, next));
-      } catch {
-        // Ignore malformed SSE frames.
-      }
+    const ctrl = startEventStream({
+      url: "/api/events",
+      onOpen: () => sendStream({ type: "stream:open" }),
+      onError: () => sendStream({ type: "stream:error" }),
+      onMessage: (raw) => {
+        try {
+          const next = JSON.parse(raw) as LiveStateSnapshot;
+          sendStream({ type: "stream:message" });
+          setSnapshot((cur) => applySnapshot(cur, next));
+        } catch {
+          // Ignore malformed SSE frames.
+        }
+      },
     });
-    return () => es.close();
+    streamCtrlRef.current = ctrl;
+
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === "visible") ctrl.wake();
+    };
+    const onOnline = (): void => ctrl.reconnectNow();
+    const onPageShow = (ev: PageTransitionEvent): void => {
+      if (ev.persisted) ctrl.reconnectNow();
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("pageshow", onPageShow);
+
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("pageshow", onPageShow);
+      streamCtrlRef.current = undefined;
+      ctrl.dispose();
+    };
   }, [sendStream]);
 
   useEffect(() => {
@@ -2911,8 +3100,21 @@ export const SmarthomeApp = ({ initial }: { readonly initial: InitialPayload }):
         <header className="flex flex-wrap justify-between items-center gap-3 pb-3 border-b border-neutral-200 dark:border-neutral-800">
           <div className="grid gap-0.5">
             <h1 className="text-xl font-semibold tracking-tight m-0">smarthome</h1>
-            <div className={headerDegraded ? "font-mono text-xs text-amber-600 dark:text-amber-400" : "font-mono text-xs opacity-55"}>
-              {formatHeaderStatus(snapshot, streamState)}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <div className={headerDegraded ? "font-mono text-xs text-amber-600 dark:text-amber-400" : "font-mono text-xs opacity-55"}>
+                {formatHeaderStatus(snapshot, streamState)}
+              </div>
+              {streamState === "reconnecting"
+                ? (
+                  <button
+                    type="button"
+                    className="font-mono text-xs underline underline-offset-2 text-amber-700 dark:text-amber-300 hover:opacity-80 cursor-pointer"
+                    onClick={() => streamCtrlRef.current?.reconnectNow()}
+                  >
+                    Reconnect
+                  </button>
+                )
+                : null}
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
