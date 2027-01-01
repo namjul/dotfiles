@@ -63,8 +63,8 @@ MAIL_CLASSIFY_MODEL="{{ vars.MAIL_CLASSIFY_MODEL }}"
 MAIL_CLASSIFY_WINDOW_DAYS="{{ vars.MAIL_CLASSIFY_WINDOW_DAYS }}"
 MAIL_CLASSIFY_BATCH_LIMIT="{{ vars.MAIL_CLASSIFY_BATCH_LIMIT }}"
 MAIL_CLASSIFY_API_KEY_FILE="/root/.config/mail/openrouter-key"
-MAIL_CLASSIFY_SPEC="/root/.config/mail/classify.json"
-MAIL_CLASSIFY_TESTS="/root/.config/mail/classify_eval.json"
+MAIL_CLASSIFY_SPEC="{{ vars.XDG_STATE_HOME }}/mail/classify.json"
+MAIL_CLASSIFY_TESTS="{{ vars.XDG_STATE_HOME }}/mail/classify_eval.json"
 GATUS_URL="http://127.0.0.1:8085"
 GATUS_TOKEN_FILE="/root/.config/mail/gatus-token"
 OIDC_ISSUER="https://auth.{{ vars.DNS_DOMAIN }}"
@@ -73,53 +73,8 @@ OIDC_AUTH_EXTERNAL_URL="https://mail.{{ vars.DNS_DOMAIN }}"
 OIDC_SCOPES="openid profile email"
 """
 
-[bootstrap.files."/root/.config/mail/deno.json"]
-source = "deno.json"
-mode = "0600"
-notify = ["mail-web"]
-
-[bootstrap.files."/root/.config/mail/deno.lock"]
-source = "deno.lock"
-mode = "0600"
-notify = ["mail-web"]
-
-[bootstrap.files."/root/.config/mail/sync.ts"]
-source = "sync.ts"
-mode = "0700"
-
-[bootstrap.files."/root/.config/mail/store.ts"]
-source = "store.ts"
-mode = "0700"
-notify = ["mail-web"]
-
-[bootstrap.files."/root/.config/mail/classify.ts"]
-source = "classify.ts"
-mode = "0700"
-
-[bootstrap.files."/root/.config/mail/classify.json"]
-source = "classify.json"
-mode = "0600"
-
-[bootstrap.files."/root/.config/mail/classify_eval.json"]
-source = "classify_eval.json"
-mode = "0600"
-
-[bootstrap.files."/root/.config/mail/web.ts"]
-source = "web.ts"
-mode = "0700"
-notify = ["mail-web"]
-
-[bootstrap.files."/root/.config/mail/client.tsx"]
-source = "client.tsx"
-mode = "0600"
-notify = ["mail-web"]
-
 [bootstrap.files."/root/.config/mail/run.sh"]
 source = "run.sh"
-mode = "0700"
-
-[bootstrap.files."/root/.config/mail/digest.ts"]
-source = "digest.ts"
 mode = "0700"
 
 [bootstrap.files."/etc/systemd/system/mail.service"]
@@ -153,6 +108,10 @@ source = "health.yaml"
 template = true
 group = "homelab"
 mode = "0640"
+
+[bootstrap.files."/root/.config/webhook/git-repos/mail"]
+mode = "0644"
+content = "mail-web.service\n"
 
 [bootstrap.services."mail.timer"]
 state = "running"

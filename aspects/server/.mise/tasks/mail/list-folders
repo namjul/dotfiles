@@ -14,11 +14,12 @@ if [ ! -s "${MAIL_PASSWORD_FILE}" ]; then
   exit 1
 fi
 
+app_dir="${XDG_STATE_HOME:-/root/.local/state}/mail"
 /root/.local/bin/mise exec deno -- deno run \
-  --config=/root/.config/mail/deno.json \
+  --config="${app_dir}/deno.json" \
   --allow-net="${MAIL_IMAP_HOST:-imap.gmail.com}:${MAIL_IMAP_PORT:-993}" \
   --allow-env \
   --allow-sys=hostname \
-  --allow-read="/root/.config/mail,${MAIL_PASSWORD_FILE}" \
-  /root/.config/mail/sync.ts --list-folders
+  --allow-read="${app_dir},${MAIL_PASSWORD_FILE}" \
+  "${app_dir}/sync.ts" --list-folders
 REMOTE

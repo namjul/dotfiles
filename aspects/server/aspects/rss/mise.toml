@@ -18,34 +18,9 @@ mode = "0600"
 notify = ["rss-web"]
 content = """
 RSS_DB_PATH="{{ vars.XDG_DATA_HOME }}/rss/feeds.sqlite"
-RSS_FEEDS_FILE="/root/.config/rss/feeds.json"
+RSS_FEEDS_FILE="{{ vars.XDG_STATE_HOME }}/rss/feeds.json"
 RSS_APP_URL="https://rss.{{ vars.DNS_DOMAIN }}/"
 """
-
-[bootstrap.files."/root/.config/rss/deno.json"]
-source = "deno.json"
-mode = "0600"
-notify = ["rss-web"]
-
-[bootstrap.files."/root/.config/rss/deno.lock"]
-source = "deno.lock"
-mode = "0600"
-notify = ["rss-web"]
-
-[bootstrap.files."/root/.config/rss/feeds.json"]
-source = "feeds.json"
-mode = "0600"
-notify = ["rss-web"]
-
-[bootstrap.files."/root/.config/rss/server.ts"]
-source = "server.ts"
-mode = "0700"
-notify = ["rss-web"]
-
-[bootstrap.files."/root/.config/rss/client.tsx"]
-source = "client.tsx"
-mode = "0600"
-notify = ["rss-web"]
 
 [bootstrap.files."/etc/systemd/system/rss-web.service"]
 source = "rss-web.service"
@@ -68,6 +43,10 @@ source = "health.yaml"
 template = true
 group = "homelab"
 mode = "0640"
+
+[bootstrap.files."/root/.config/webhook/git-repos/rss"]
+mode = "0644"
+content = "rss-web.service\n"
 
 [bootstrap.services."rss-web"]
 state = "running"

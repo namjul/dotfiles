@@ -25,15 +25,9 @@ Deploy is bootstrap-only from the laptop via `mise run converge` (`mise bootstra
 - **Mise-managed runtimes:** Invoke language runtimes and mise-managed tools (`python`, `deno`, `node`, `restic`, etc.) via `/root/.local/bin/mise exec <tool> -- ...` rather than OS-packaged binaries (`python3`, `node`), so systemd units, aspect scripts, and remote SSH tasks use pinned mise versions instead of drifting with Debian's defaults. System utilities (`bash`, `curl`, `jq`, `flock`, `rsync`, `systemctl`, `docker`, etc.) remain OS-native.
 - **Remote-only tools:** Put homelab-only `[tools]` in an aspect's `mise.homelab.toml` so `--remote-env homelab` installs them only on the Pi. Because `bootstrap remote` runs from a temporary staging directory, opt into interactive SSH activation by deploying `mise.homelab.toml` to `$XDG_CONFIG_HOME/mise/conf.d/<aspect>.toml` (`bootstrap/root/.bashrc` runs `eval "$(mise activate bash)"`).
 
-## Webapp conventions
+## Custom webapps
 
-- **Zero-build source deploy (`Deno.bundle`):** Ship `server.ts`/`web.ts`, `client.tsx`, `deno.json`, and `deno.lock` directly to `$XDG_CONFIG_HOME/<aspect>/`. Serve a minimal HTML shell with `#initial-state` JSON (escaping `<` as `\u003c`), vendored `@tailwindcss/browser` at `/tailwind.js`, and `client.tsx` bundled once in memory at `/client.js` (clearing cache on failure). Pre-cache server and client entrypoints in `ExecStartPre` so runtime stays locked to minimal `--allow-net` and `--allow-write`.
-- **Explicit state machines (XState v6):** Model all lifecycle, mode, timer, async, and multi-step chord state explicitly in XState v6 machines (`setup`, `schemas`, transition functions with `enq`) so invalid states are unrepresentable and every transition is inspectable and testable. Never introduce implicit boolean or nullable state machines scattered across handlers and `useEffect`.
-- **Ark UI for every stateful control, system theme only:** Use `@ark-ui/react` primitives for anything with state, selection, disclosure, scrolling, pagination, dialogs, or toasts rather than hand-rolling controls. Rely on Tailwind v4 `dark:` (`prefers-color-scheme`) with zero custom CSS files.
-- **Desktop keyboard ergonomics, mobile touch viewing:** Optimize desktop for Vim-first operation (`j`/`k`, `gg`/`G`, `Ctrl-d`/`Ctrl-u`, `H`/`L`, `/`, `?`, capture-phase key handling guarding editable inputs and `AltGr`) and mobile for single-column touch reading and action (`min-h-10` targets, sticky back + primary action).
-- **Delightful defaults:** Prefer playful, ready-to-use defaults over blank or generic placeholders.
-- **Pure client logic + deep server seam, tested in Deno (no DOM):** Put persistence and domain logic behind a narrow `@evolu/common` `Result` seam on the server, and pure state/machine/projection helpers at the top of `client.tsx` sharing types via `import type`. One `deno test` run verifies storage, HTTP routes, state machines, and live `Deno.bundle` without a browser.
-- **Fail-closed boundaries & verified SQLite indexes:** Private apps authenticate via `@hono/oidc-auth` (explicit `/callback` + `OIDC_AUTH_EXTERNAL_URL` for Caddy TLS, host-local `0600` secrets, `503` when unconfigured). Untrusted HTML renders inside `<iframe sandbox="">` with `default-src 'none'`. SQLite uses WAL + covering/partial indexes verified with `EXPLAIN QUERY PLAN` so UI queries never scan inline body columns.
+Source code, tests, and webapp conventions for `rss`, `smarthome`, and `mail` live in their own repositories on `git.homelab.xyz` (`git@git.homelab.xyz:<app>.git`, see each repo's `AGENTS.md`). Each app aspect opts into `git-deploy` by dropping `/root/.config/webhook/git-repos/<app>` containing its systemd unit; pushes to `main` update `$XDG_STATE_HOME/<app>` and restart that unit via `webhook`. The per-app aspects here own only host wiring (systemd units, Caddy, Gatus probes, Docker compose, env, and secrets).
 
 ## Aspects
 
@@ -59,7 +53,8 @@ Deploy is bootstrap-only from the laptop via `mise run converge` (`mise bootstra
 | `rss` | Declarative RSS/Atom reader (`rss.homelab.xyz`) and `notify` digest snapshot API | `aspects/rss/CONTEXT.md` |
 | `ollama` | Local CPU-capped Ollama inference service | `aspects/ollama/CONTEXT.md` |
 | `index` | Aspect index (Glance) at `https://homelab.xyz` | `aspects/index/CONTEXT.md` |
-| `git` | Bare Git host over tailnet SSH (`git.homelab.xyz`) | `aspects/git/CONTEXT.md` |
+| `git` | Bare Git host over tailnet SSH (`git.homelab.xyz`) and `post-receive` deploy hook | `aspects/git/CONTEXT.md` |
+| `webhook` | Loopback `adnanh/webhook` runner (`127.0.0.1:8097`) for inbound triggers | `aspects/webhook/CONTEXT.md` |
 | `website` | Static sites / SSG builds (archived) | `archive/website/CONTEXT.md` |
 
 Design history: `docs/plans/archive/2026-09-23-server-homelab-bootstrap-layout.md`. Offline recovery: `docs/homelab-recovery.md`.

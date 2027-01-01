@@ -2,10 +2,11 @@
 Description=Smarthome web UI
 After=network-online.target
 Wants=network-online.target
+ConditionPathExists={{ vars.XDG_STATE_HOME }}/smarthome/deno.json
 
 [Service]
 Type=simple
-WorkingDirectory=/root/.config/smarthome/web
+WorkingDirectory={{ vars.XDG_STATE_HOME }}/smarthome
 Environment=HOME=/root
 Environment=MQTT_URL=mqtt://127.0.0.1:1883
 Environment=DATA_DIR={{ vars.XDG_DATA_HOME }}/smarthome
@@ -15,8 +16,8 @@ Environment=SMARTHOME_LON={{ vars.SMARTHOME_LON }}
 Environment=ZIGBEE_URL=https://zigbee.{{ vars.DNS_DOMAIN }}
 Environment=PORT=8093
 EnvironmentFile=-/etc/environment
-ExecStartPre=/root/.local/bin/mise exec deno -- deno cache --config=/root/.config/smarthome/web/deno.json /root/.config/smarthome/web/server.ts /root/.config/smarthome/web/client.tsx
-ExecStart=/root/.local/bin/mise exec deno -- deno run --config=/root/.config/smarthome/web/deno.json --allow-net=127.0.0.1:8093,127.0.0.1:1883 --allow-env --allow-read=/root/.config/smarthome/web,{{ vars.XDG_CACHE_HOME }}/deno,{{ vars.XDG_DATA_HOME }}/smarthome --allow-write={{ vars.XDG_DATA_HOME }}/smarthome /root/.config/smarthome/web/server.ts
+ExecStartPre=/root/.local/bin/mise exec deno -- deno cache --config={{ vars.XDG_STATE_HOME }}/smarthome/deno.json {{ vars.XDG_STATE_HOME }}/smarthome/server.ts {{ vars.XDG_STATE_HOME }}/smarthome/client.tsx
+ExecStart=/root/.local/bin/mise exec deno -- deno run --config={{ vars.XDG_STATE_HOME }}/smarthome/deno.json --allow-net=127.0.0.1:8093,127.0.0.1:1883 --allow-env --allow-read={{ vars.XDG_STATE_HOME }}/smarthome,{{ vars.XDG_CACHE_HOME }}/deno,{{ vars.XDG_DATA_HOME }}/smarthome --allow-write={{ vars.XDG_DATA_HOME }}/smarthome {{ vars.XDG_STATE_HOME }}/smarthome/server.ts
 NoNewPrivileges=yes
 Restart=always
 RestartSec=2
