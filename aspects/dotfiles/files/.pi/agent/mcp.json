@@ -40,7 +40,7 @@
     },
     "sentry": {
       "command": "npx",
-      "args": ["-y", "sentry", "mcp"],
+      "args": ["-y", "--package=sentry", "sentry", "mcp"],
       "env": {
         "SENTRY_HOST": "sentry.tools.wienfluss.net"
       },
