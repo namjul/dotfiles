@@ -1,6 +1,6 @@
 # Mail (homelab)
 
-Append-only Gmail IMAP backup into a local Maildir (`sync.ts`), local Maildir + SQLite FTS5 store & indexer (`store.ts`), automatic System One classification (`classify.ts`), and read-only web UI (`web.ts`, served at **`https://mail.homelab.xyz/`** behind Pocket ID OIDC). App source, specs (`classify.json`, `classify_eval.json`), and tests live in `git@git.homelab.xyz:mail.git` and auto-deploy to `$XDG_STATE_HOME/mail/` via `/root/.config/webhook/git-repos/mail`.
+Append-only Gmail IMAP backup into a local Maildir (`sync.ts`), local Maildir + SQLite FTS5 store & indexer (`store.ts`), automatic System One classification (`classify.ts`), and read-only web UI (`web.ts`, served at **`https://mail.homelab.xyz/`** behind Pocket ID OIDC). App source, specs (`classify.json`, `classify_eval.json`), and tests live in `git@git.homelab.xyz:mail.git` and auto-deploy to `$XDG_STATE_HOME/mail/` via `/root/.config/git/deploy/mail`.
 
 **Append-only guarantee:** `sync.ts` opens the Gmail mailbox with IMAP `EXAMINE` (read-only), reads raw messages via `BODY.PEEK[]`, writes atomically into Maildir (`tmp/` -> `new/`), and checkpoints `uidvalidity` + `last_uid` in `$XDG_DATA_HOME/mail/state/gmail.json` after every message. Deleting messages in Gmail never deletes local Maildir files, and `mail-web.service` has zero write permissions on the Maildir (its local `Done` state writes only to `index.sqlite`).
 
@@ -9,7 +9,7 @@ Append-only Gmail IMAP backup into a local Maildir (`sync.ts`), local Maildir + 
 - UID state (`gmail.json`): `$XDG_DATA_HOME/mail/state` (`0700`) — stored under `$XDG_DATA_HOME` so `restic` snapshots keep Maildir and UID cursor together.
 - SQLite FTS5 index (`index.sqlite`): `$XDG_DATA_HOME/mail/index` (`2750`, group `homelab`) — rebuildable from Maildir (`mise run mail:index --rebuild`, preserving classifications and local `Done` dismissals across atomic rebuilds).
 - Config & host-local secrets: `$XDG_CONFIG_HOME/mail/` (`0700`; not readable by `mail-web.service`).
-- App checkout: `$XDG_STATE_HOME/mail/` (deployed by `/usr/local/lib/git-deploy` via `webhook`).
+- App checkout: `$XDG_STATE_HOME/mail/` (deployed by `/usr/local/lib/git-deploy` on push to `main`).
 
 **Schedule & indexing:** Systemd timer `mail.timer` triggers `mail.service` every 15 minutes (`OnCalendar=*:0/15`, `RandomizedDelaySec=1m`, `Persistent=true`). `run.sh` acquires a non-blocking `flock` lock, runs `sync.ts` (bounded 10,000-UID windows, `1000` messages / `80 MB` cap per run, transient reconnect backoff), runs `store.ts` so newly synced mail is searchable immediately, and then runs `classify.ts` (non-fatal on transient API failures) for up to `MAIL_CLASSIFY_BATCH_LIMIT` (`100`) unclassified messages from the last `MAIL_CLASSIFY_WINDOW_DAYS` (`90`) days. Systemd timer `mail-digest.timer` (`07:35`) runs `digest.ts` read-only against `index.sqlite` and pipes deduplicated `Urgent` / `Action` / `Review` items (last `7d`, undismissed) plus a `24h` volume summary into `/root/.config/notify/send.sh --route digest --skip-empty`.
 

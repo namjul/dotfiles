@@ -109,7 +109,7 @@ template = true
 group = "homelab"
 mode = "0640"
 
-[bootstrap.files."/root/.config/webhook/git-repos/mail"]
+[bootstrap.files."/root/.config/git/deploy/mail"]
 mode = "0644"
 content = "mail-web.service\n"
 

@@ -27,7 +27,7 @@ Deploy is bootstrap-only from the laptop via `mise run converge` (`mise bootstra
 
 ## Custom webapps
 
-Source code, tests, and webapp conventions for `rss`, `smarthome`, and `mail` live in their own repositories on `git.homelab.xyz` (`git@git.homelab.xyz:<app>.git`, see each repo's `AGENTS.md`). Each app aspect opts into `git-deploy` by dropping `/root/.config/webhook/git-repos/<app>` containing its systemd unit; pushes to `main` update `$XDG_STATE_HOME/<app>` and restart that unit via `webhook`. The per-app aspects here own only host wiring (systemd units, Caddy, Gatus probes, Docker compose, env, and secrets).
+Source code, tests, and webapp conventions for `rss`, `smarthome`, and `mail` live in their own repositories on `git.homelab.xyz` (`git@git.homelab.xyz:<app>.git`, see each repo's `AGENTS.md`). Each app aspect opts into `git-deploy` by dropping `/root/.config/git/deploy/<app>` containing its systemd unit; pushes to `main` update `$XDG_STATE_HOME/<app>` and restart that unit via `git`'s `post-receive` hook. The per-app aspects here own only host wiring (systemd units, Caddy, Gatus probes, Docker compose, env, and secrets).
 
 ## Aspects
 
@@ -54,7 +54,6 @@ Source code, tests, and webapp conventions for `rss`, `smarthome`, and `mail` li
 | `ollama` | Local CPU-capped Ollama inference service | `aspects/ollama/CONTEXT.md` |
 | `index` | Aspect index (Glance) at `https://homelab.xyz` | `aspects/index/CONTEXT.md` |
 | `git` | Bare Git host over tailnet SSH (`git.homelab.xyz`) and `post-receive` deploy hook | `aspects/git/CONTEXT.md` |
-| `webhook` | Loopback `adnanh/webhook` runner (`127.0.0.1:8097`) for inbound triggers | `aspects/webhook/CONTEXT.md` |
 | `website` | Static sites / SSG builds (archived) | `archive/website/CONTEXT.md` |
 
 Design history: `docs/plans/archive/2026-09-23-server-homelab-bootstrap-layout.md`. Offline recovery: `docs/homelab-recovery.md`.

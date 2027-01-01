@@ -34,7 +34,7 @@ template = true
 mode = "0644"
 notify = ["smarthome-web"]
 
-[bootstrap.files."/root/.config/webhook/git-repos/smarthome"]
+[bootstrap.files."/root/.config/git/deploy/smarthome"]
 mode = "0644"
 content = "smarthome-web.service\n"
 

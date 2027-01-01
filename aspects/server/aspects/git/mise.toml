@@ -27,8 +27,24 @@ owner = "root"
 group = "root"
 mode = "0755"
 
+[bootstrap.directories."/root/.config/git"]
+owner = "root"
+group = "root"
+mode = "0755"
+
+[bootstrap.directories."/root/.config/git/deploy"]
+owner = "root"
+group = "root"
+mode = "0755"
+
 [bootstrap.files."/usr/local/lib/git-guard"]
 source = "git-guard"
+owner = "root"
+group = "root"
+mode = "0755"
+
+[bootstrap.files."/usr/local/lib/git-deploy"]
+source = "git-deploy"
 owner = "root"
 group = "root"
 mode = "0755"
@@ -38,6 +54,12 @@ source = "post-receive"
 owner = "root"
 group = "root"
 mode = "0755"
+
+[bootstrap.files."/etc/sudoers.d/git-deploy"]
+source = "sudoers_git_deploy"
+owner = "root"
+group = "root"
+mode = "0440"
 
 [bootstrap.files."/etc/systemd/system/var-lib-git.mount"]
 source = "var-lib-git.mount"

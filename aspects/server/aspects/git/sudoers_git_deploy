@@ -1,0 +1,2 @@
+Defaults!/usr/local/lib/git-deploy !use_pty, env_reset
+git ALL=(root) NOPASSWD: /usr/local/lib/git-deploy push *

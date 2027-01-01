@@ -2,25 +2,7 @@
 set -euo pipefail
 
 # Generic post-receive hook installed at /usr/local/lib/git-hooks/post-receive.
-# Calls loopback webhook synchronously and echoes deploy output back to git push.
-
-token_file="/root/.config/webhook/token"
-[[ -r "${token_file}" ]] || exit 0
-token="$(<"${token_file}")"
-[[ -n "${token}" ]] || exit 0
+# Crosses the git -> root seam via sudoers to run git-deploy synchronously.
 
 repo="${GIT_REPO_NAME:-$(basename "${PWD}" .git)}"
-while read -r _old _new ref; do
-  [[ -n "${ref}" ]] || continue
-  out="$(curl -sS --max-time 120 -X POST \
-    -H "X-Webhook-Token: ${token}" \
-    -H "X-Git-Repo: ${repo}" \
-    -H "X-Git-Ref: ${ref}" \
-    "http://127.0.0.1:8097/hooks/git-push" 2>&1)" || {
-      echo "post-receive: webhook request failed for ${repo} ${ref}: ${out}" >&2
-      continue
-    }
-  if [[ -n "${out}" && "${out}" != "Hook rules were not satisfied." ]]; then
-    printf '%s\n' "${out}"
-  fi
-done
+exec sudo -n /usr/local/lib/git-deploy push "${repo}"

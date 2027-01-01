@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Deploys opted-in bare Git repos under /var/lib/git to $XDG_STATE_HOME/<repo>
+# and restarts their registered systemd unit (/root/.config/git/deploy/<repo>).
+
+git_root="${GIT_ROOT:-/var/lib/git}"
+config_dir="${GIT_DEPLOY_CONFIG_DIR:-/root/.config/git/deploy}"
+state_dir="${GIT_DEPLOY_STATE_DIR:-${XDG_STATE_HOME:-/root/.local/state}}"
+lock_dir="${GIT_DEPLOY_LOCK_DIR:-/run}"
+
+deploy_repo() {
+  local repo="$1"
+  [[ "${repo}" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || return 0
+
+  local unit_file="${config_dir}/${repo}"
+  local bare="${git_root}/${repo}.git"
+  local dest="${state_dir}/${repo}"
+
+  [[ -f "${unit_file}" && -d "${bare}" ]] || return 0
+  local unit
+  unit="$(<"${unit_file}")"
+  [[ -n "${unit}" ]] || return 0
+
+  (
+    exec 9>"${lock_dir}/git-deploy-${repo}.lock"
+    flock 9
+
+    if [[ ! -d "${dest}/.git" ]]; then
+      mkdir -p "$(dirname "${dest}")"
+      git -c safe.directory="${bare}" clone --quiet --branch main --single-branch "${bare}" "${dest}"
+    else
+      git -c safe.directory="${bare}" -C "${dest}" fetch --quiet origin main
+      git -C "${dest}" reset --quiet --hard origin/main
+      git -C "${dest}" clean --quiet -fdx
+    fi
+
+    echo "git-deploy: ${repo} -> $(git -C "${dest}" rev-parse --short HEAD)"
+    systemctl restart "${unit}"
+  )
+}
+
+cmd="${1:-}"
+case "${cmd}" in
+  push)
+    [[ $# -eq 2 ]] || exit 1
+    repo="$2"
+    deploy=0
+    while read -r _old new ref || [[ -n "${ref:-}" ]]; do
+      if [[ "${ref:-}" == "refs/heads/main" && "${new:-}" != 0000000000000000000000000000000000000000 ]]; then
+        deploy=1
+      fi
+    done
+    if [[ "${deploy}" -eq 1 ]]; then
+      deploy_repo "${repo}"
+    fi
+    ;;
+  deploy)
+    [[ $# -eq 2 ]] || exit 1
+    deploy_repo "$2"
+    ;;
+  restore)
+    [[ $# -eq 1 ]] || exit 1
+    for unit_file in "${config_dir}"/*; do
+      [[ -f "${unit_file}" ]] || continue
+      repo="$(basename "${unit_file}")"
+      if [[ -d "${git_root}/${repo}.git" && ! -d "${state_dir}/${repo}/.git" ]]; then
+        deploy_repo "${repo}"
+      fi
+    done
+    ;;
+  *)
+    echo "usage: git-deploy {push <repo>|deploy <repo>|restore}" >&2
+    exit 1
+    ;;
+esac
