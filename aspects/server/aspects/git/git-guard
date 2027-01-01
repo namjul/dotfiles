@@ -84,4 +84,10 @@ else
   fi
 fi
 
+hooks_dir="${GIT_HOOKS_DIR:-/usr/local/lib/git-hooks}"
+if [[ "${cmd}" == "git-receive-pack" && -d "${hooks_dir}" ]]; then
+  export GIT_REPO_NAME="${name}"
+  exec /usr/bin/git -c "core.hooksPath=${hooks_dir}" receive-pack "${repo_dir}"
+fi
+
 exec "/usr/bin/${cmd}" "${repo_dir}"

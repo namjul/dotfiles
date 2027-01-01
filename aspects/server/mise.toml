@@ -280,6 +280,15 @@ if [[ -s "$cmdline_file" ]]; then
   fi
 fi
 
+# Ensure opted-in Git app checkouts exist after a fresh restore.
+for unit_file in /root/.config/webhook/git-repos/*; do
+  [[ -f "${unit_file}" ]] || continue
+  repo="$(basename "${unit_file}")"
+  if [[ -d "/var/lib/git/${repo}.git" && ! -d "${XDG_STATE_HOME:-/root/.local/state}/${repo}/.git" ]]; then
+    /usr/local/lib/git-deploy "${repo}"
+  fi
+done
+
 # Persist server manifests for daily local Renovate scans (staging dir is ephemeral).
 install -d -g homelab -m 2750 /root/.local/share/renovate/source
 rsync -a --delete --delete-excluded --chmod=Dg+rx,Fg+r \

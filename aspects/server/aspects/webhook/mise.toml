@@ -1,0 +1,43 @@
+# Loaded via aspects/server/.mise/conf.d/webhook -> this folder (config_root).
+
+[bootstrap.packages]
+"apt:webhook" = "latest"
+
+[bootstrap.directories."/usr/local/lib"]
+owner = "root"
+group = "root"
+mode = "0755"
+
+[bootstrap.directories."/root/.config/webhook"]
+owner = "root"
+group = "homelab"
+mode = "0750"
+
+[bootstrap.directories."/root/.config/webhook/git-repos"]
+owner = "root"
+group = "root"
+mode = "0755"
+
+[bootstrap.files."/usr/local/lib/git-deploy"]
+source = "git-deploy"
+owner = "root"
+group = "root"
+mode = "0755"
+
+[bootstrap.files."/root/.config/webhook/hooks.yaml"]
+source = "hooks.yaml"
+template = true
+owner = "root"
+group = "root"
+mode = "0600"
+notify = ["webhook"]
+
+[bootstrap.files."/etc/systemd/system/webhook.service"]
+source = "webhook.service"
+mode = "0644"
+notify = ["webhook"]
+
+[bootstrap.services.webhook]
+state = "running"
+enabled = true
+on_change = "restart"

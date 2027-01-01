@@ -1,0 +1,27 @@
+- id: git-push
+  execute-command: /usr/local/lib/git-deploy
+  include-command-output-in-response: true
+  include-command-output-in-response-on-error: true
+  pass-arguments-to-command:
+    - source: header
+      name: X-Git-Repo
+  trigger-rule:
+    and:
+      - match:
+          type: value
+          value: "{{ exec(command='sh ' ~ config_root ~ '/token.sh') }}"
+          parameter:
+            source: header
+            name: X-Webhook-Token
+      - match:
+          type: regex
+          regex: "^[a-z0-9][a-z0-9_-]*$"
+          parameter:
+            source: header
+            name: X-Git-Repo
+      - match:
+          type: value
+          value: refs/heads/main
+          parameter:
+            source: header
+            name: X-Git-Ref

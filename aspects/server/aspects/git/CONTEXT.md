@@ -4,6 +4,8 @@ Hosts bare Git repositories over tailnet SSH at `git@git.homelab.xyz:<name>.git`
 
 Repositories live physically at `$XDG_DATA_HOME/git` (`/root/.local/share/git`, `git:homelab` `2750`) so nightly restic backups (`aspects/backup/run.sh`) and disaster recovery (`aspects/backup/RESTORE.md`) cover them without modification, and are exposed at `/var/lib/git` via `var-lib-git.mount`. SSH authorization lives outside `/var/lib/git` at `/etc/ssh/authorized_keys/git` (`root:homelab`, `0640`), enforced by `/etc/ssh/sshd_config.d/git.conf` (`DisableForwarding yes`, `PermitTTY no`, `ForceCommand /usr/local/lib/git-guard`).
 
+**Post-receive webhook:** `git-guard` invokes `git-receive-pack` with `core.hooksPath=/usr/local/lib/git-hooks` so bare repos remain pure Git data without per-repo hook scripts. `/usr/local/lib/git-hooks/post-receive` sends a loopback token-gated webhook to `webhook` (`http://127.0.0.1:8097/hooks/git-push`) with `X-Git-Repo` and `X-Git-Ref` headers and prints deploy output synchronously back into `git push`. Only repos opted in via `/root/.config/webhook/git-repos/<repo>` deploy on `refs/heads/main`; all other repos and branches are ignored cleanly. Before giving an autonomous agent container (such as `roam`) push access to a deployed app repo, restrict it to non-`main` branches.
+
 ## Creating & syncing repos (push-to-create)
 
 Create a repo locally as usual and push directly — `git-guard` initializes the bare repository (`--initial-branch=main`) on the first `git push`:

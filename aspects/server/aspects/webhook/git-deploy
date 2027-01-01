@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo="${1:-}"
+[[ "${repo}" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || exit 0
+
+unit_file="/root/.config/webhook/git-repos/${repo}"
+bare="/var/lib/git/${repo}.git"
+dest="${XDG_STATE_HOME:-/root/.local/state}/${repo}"
+
+[[ -f "${unit_file}" && -d "${bare}" ]] || exit 0
+unit="$(<"${unit_file}")"
+[[ -n "${unit}" ]] || exit 0
+
+exec 9>"/run/git-deploy-${repo}.lock"
+flock 9
+
+if [[ ! -d "${dest}/.git" ]]; then
+  mkdir -p "$(dirname "${dest}")"
+  git -c safe.directory="${bare}" clone --quiet --branch main --single-branch "${bare}" "${dest}"
+else
+  git -c safe.directory="${bare}" -C "${dest}" fetch --quiet origin main
+  git -C "${dest}" reset --quiet --hard origin/main
+  git -C "${dest}" clean --quiet -fdx
+fi
+
+echo "git-deploy: ${repo} -> $(git -C "${dest}" rev-parse --short HEAD)"
+systemctl restart "${unit}"

@@ -22,8 +22,19 @@ owner = "root"
 group = "root"
 mode = "0755"
 
+[bootstrap.directories."/usr/local/lib/git-hooks"]
+owner = "root"
+group = "root"
+mode = "0755"
+
 [bootstrap.files."/usr/local/lib/git-guard"]
 source = "git-guard"
+owner = "root"
+group = "root"
+mode = "0755"
+
+[bootstrap.files."/usr/local/lib/git-hooks/post-receive"]
+source = "post-receive"
 owner = "root"
 group = "root"
 mode = "0755"
