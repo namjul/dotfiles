@@ -21,6 +21,7 @@ beszel.homelab.xyz       → 100.121.171.33
 paseo.homelab.xyz        → 100.121.171.33
 zigbee.homelab.xyz       → 100.121.171.33
 opencloud.homelab.xyz    → 100.121.171.33
+git.homelab.xyz          → 100.121.171.33
 ```
 
 ## Deploy
@@ -67,6 +68,7 @@ getent hosts beszel.homelab.xyz
 getent hosts paseo.homelab.xyz
 getent hosts zigbee.homelab.xyz
 getent hosts opencloud.homelab.xyz
+getent hosts git.homelab.xyz
 ```
 
 Each `getent hosts` command should return the Pi's Tailscale IPv4 address after

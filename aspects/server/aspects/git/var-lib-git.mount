@@ -1,0 +1,13 @@
+[Unit]
+Description=Bind-mount bare Git repositories into /var/lib/git
+RequiresMountsFor=/root/.local/share/git
+Before=ssh.service
+
+[Mount]
+What=/root/.local/share/git
+Where=/var/lib/git
+Type=none
+Options=bind
+
+[Install]
+WantedBy=local-fs.target

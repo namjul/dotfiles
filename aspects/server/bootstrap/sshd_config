@@ -104,7 +104,7 @@ ClientAliveInterval 120
 
 # no default banner path
 #Banner none
-AllowUsers root
+AllowUsers root git
 
 # Allow client to pass locale environment variables
 AcceptEnv LANG LC_*

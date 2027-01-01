@@ -1,0 +1,50 @@
+# Loaded via aspects/server/.mise/conf.d/git -> this folder (config_root).
+
+[bootstrap.users.git]
+system = true
+group = "homelab"
+home = "/var/lib/git"
+shell = "/bin/sh"
+create_home = false
+
+[bootstrap.directories."/root/.local/share/git"]
+owner = "git"
+group = "homelab"
+mode = "2750"
+
+[bootstrap.directories."/etc/ssh/authorized_keys"]
+owner = "root"
+group = "root"
+mode = "0755"
+
+[bootstrap.directories."/usr/local/lib"]
+owner = "root"
+group = "root"
+mode = "0755"
+
+[bootstrap.files."/usr/local/lib/git-guard"]
+source = "git-guard"
+owner = "root"
+group = "root"
+mode = "0755"
+
+[bootstrap.files."/etc/systemd/system/var-lib-git.mount"]
+source = "var-lib-git.mount"
+mode = "0644"
+notify = ["var-lib-git.mount"]
+
+[bootstrap.files."/etc/ssh/sshd_config.d/git.conf"]
+source = "sshd_git.conf"
+mode = "0644"
+notify = ["ssh"]
+
+[bootstrap.files."/etc/ssh/authorized_keys/git"]
+source = "authorized_keys"
+owner = "root"
+group = "homelab"
+mode = "0640"
+
+[bootstrap.services."var-lib-git.mount"]
+state = "running"
+enabled = true
+on_change = "reload"

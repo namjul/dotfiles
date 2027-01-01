@@ -59,6 +59,7 @@ Deploy is bootstrap-only from the laptop via `mise run converge` (`mise bootstra
 | `rss` | Declarative RSS/Atom reader (`rss.homelab.xyz`) and `notify` digest snapshot API | `aspects/rss/CONTEXT.md` |
 | `ollama` | Local CPU-capped Ollama inference service | `aspects/ollama/CONTEXT.md` |
 | `index` | Aspect index (Glance) at `https://homelab.xyz` | `aspects/index/CONTEXT.md` |
+| `git` | Bare Git host over tailnet SSH (`git.homelab.xyz`) | `aspects/git/CONTEXT.md` |
 | `website` | Static sites / SSG builds (archived) | `archive/website/CONTEXT.md` |
 
 Design history: `docs/plans/archive/2026-09-23-server-homelab-bootstrap-layout.md`. Offline recovery: `docs/homelab-recovery.md`.

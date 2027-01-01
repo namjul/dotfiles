@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+#MISE description="List bare Git repositories on SERVER"
+set -euo pipefail
+
+ssh root@$SERVER 'bash -s' <<'REMOTE'
+set -euo pipefail
+
+git_root="/var/lib/git"
+
+if ! mountpoint -q "${git_root}"; then
+  echo "git:list: ${git_root} is not mounted (check var-lib-git.mount)." >&2
+  exit 1
+fi
+
+mapfile -t repos < <(find "${git_root}" -mindepth 1 -maxdepth 2 -type d -name '*.git' -prune | sort)
+
+if [[ "${#repos[@]}" -eq 0 ]]; then
+  echo "No repositories under ${git_root}."
+  exit 0
+fi
+
+for repo in "${repos[@]}"; do
+  rel="${repo#"${git_root}/"}"
+  head_ref="$(git -C "${repo}" symbolic-ref --short HEAD 2>/dev/null || echo "HEAD")"
+  if git -C "${repo}" rev-parse --verify --quiet HEAD >/dev/null 2>&1; then
+    last="$(git -C "${repo}" log -1 --format='%cs %s' HEAD)"
+  else
+    last="(empty)"
+  fi
+  printf '%-32s %-12s %s\n' "${rel}" "${head_ref}" "${last}"
+done
+REMOTE

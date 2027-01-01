@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# OpenSSH ForceCommand gatekeeper for bare Git repos under /var/lib/git:
+# allows only git-upload-pack / git-receive-pack on validated paths and
+# auto-initializes missing bare repos on git-receive-pack (push-to-create).
+
+git_root="${GIT_ROOT:-/var/lib/git}"
+orig="${SSH_ORIGINAL_COMMAND:-}"
+
+if [[ -z "${orig}" ]]; then
+  echo "Interactive shell access is not allowed." >&2
+  exit 1
+fi
+
+if [[ ! "${orig}" =~ ^(git-upload-pack|git-receive-pack)[[:space:]]+[\'\"]?([^[:space:]\'\"]+)[\'\"]?$ ]]; then
+  echo "git-guard: command not allowed." >&2
+  exit 1
+fi
+
+cmd="${BASH_REMATCH[1]}"
+raw_path="${BASH_REMATCH[2]}"
+
+if [[ "${raw_path}" == /* ]]; then
+  echo "git-guard: leading '/' is not allowed; use SCP syntax (git@git.homelab.xyz:<name>.git)." >&2
+  exit 1
+fi
+
+name="${raw_path%.git}"
+
+if [[ ! "${name}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)?$ ]]; then
+  echo "git-guard: invalid repository path '${raw_path}'." >&2
+  exit 1
+fi
+
+case "${name}" in
+  *.git|git-shell-commands|git-shell-commands/*|*/git-shell-commands)
+    echo "git-guard: invalid repository path '${raw_path}'." >&2
+    exit 1
+    ;;
+esac
+
+if [[ "${name}" == */* && "${name%%/*}" == *.git ]]; then
+  echo "git-guard: namespace '${name%%/*}' cannot end with '.git'." >&2
+  exit 1
+fi
+
+if [[ "${git_root}" == "/var/lib/git" ]] && ! mountpoint -q "${git_root}"; then
+  echo "git-guard: ${git_root} is not mounted (check var-lib-git.mount)." >&2
+  exit 1
+fi
+
+repo_dir="${git_root}/${name}.git"
+
+if [[ "${cmd}" == "git-receive-pack" ]]; then
+  if [[ ! -e "${repo_dir}" && ! -L "${repo_dir}" ]]; then
+    if [[ "${name}" == */* ]]; then
+      ns_dir="${git_root}/${name%%/*}"
+      if [[ -e "${ns_dir}" || -L "${ns_dir}" ]]; then
+        if [[ ! -d "${ns_dir}" || -L "${ns_dir}" ]]; then
+          echo "git-guard: namespace path is not a regular directory." >&2
+          exit 1
+        fi
+      else
+        umask 0027
+        mkdir -p "${ns_dir}"
+      fi
+    fi
+
+    umask 0027
+    if ! git init --bare --initial-branch=main --quiet "${repo_dir}" >&2; then
+      rmdir "${repo_dir}" 2>/dev/null || true
+      exit 1
+    fi
+    echo "git-guard: initialized ${name}.git" >&2
+  elif [[ ! -d "${repo_dir}" || -L "${repo_dir}" || ! -f "${repo_dir}/HEAD" ]]; then
+    echo "git-guard: target is not a bare Git repository." >&2
+    exit 1
+  fi
+else
+  if [[ ! -d "${repo_dir}" || -L "${repo_dir}" || ! -f "${repo_dir}/HEAD" ]]; then
+    echo "git-guard: repository '${name}.git' not found." >&2
+    exit 1
+  fi
+fi
+
+exec "/usr/bin/${cmd}" "${repo_dir}"
