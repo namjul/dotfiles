@@ -4,9 +4,6 @@
     "name": "agy",
     "description": "Antigravity CLI sandbox"
   },
-  "workdir": {
-    "access": "readwrite"
-  },
   "environment": {
     "set_vars": {
       "SANDBOX_PROFILE": "agy"
@@ -24,9 +21,6 @@
     ],
     "allow_file": [
       "/dev/ptmx"
-    ],
-    "read": [
-      "$HOME/.agents/skills"
     ],
     "read_file": [
       "$HOME/.gemini/AGENTS.md",

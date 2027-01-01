@@ -62,7 +62,7 @@ This page is a 1:1 index of the functions you own here. Extra functions defined 
 | `reload.fish` | `reload` | `source ~/.config/fish/config.fish` |
 | `repos.fish` | `repos` | `git status` for every repo in the current folder |
 | `s.fish` | `s` | Copy cwd or a path to the clipboard (`~`-prefixed) |
-| `sandbox.fish` | `sandbox` | `nono` (`--profile <name>`, default `base`) with `bwrap` only when `.wage.config` plaintexts need masking; grants read on the enclosing repo root and `$NIRI_SOCKET` |
+| `sandbox.fish` | `sandbox` | `nono` (`--profile`/`-p <name>`, default `base`; forwards `--read`/`-r`, `--allow`/`-a`, `--read-file`, `--allow-file`) with `bwrap` for blocked-directory and `.wage.config` plaintext masking; grants read on the enclosing repo root and `$NIRI_SOCKET` |
 | `sff.fish` | `sff` | Newest-first files through `ff`, then `scp` to `$argv[1]` |
 | `t.fish` | `t` | `tmux attach`, or `tmux new -s Work` |
 | `tdl.fish` | `tdl` | Tmux layout: `$EDITOR .`, AI pane(s), terminal strip |
@@ -80,7 +80,7 @@ This page is a 1:1 index of the functions you own here. Extra functions defined 
 ## Limits
 
 - `_pure_*.fish` live in this directory but are not listed. `fisher.fish` / `fzf_key_bindings.fish` are vendored; treat them as upstream unless you own a local patch.
-- `sandbox` requires `nono` (and `bwrap` in repos with `.wage.config`).
+- `sandbox` requires `nono` and `bwrap`.
 - Image/video helpers need `magick` / `ffmpeg`.
 - `gwa` creates a **new** branch; it fails if the branch or sibling directory already exists.
 - `transcode-video-4K` is a slow HEVC remux/re-encode, not a 4K scaler.

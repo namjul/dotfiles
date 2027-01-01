@@ -4,9 +4,6 @@
     "name": "pi",
     "description": "Pi coding agent sandbox"
   },
-  "workdir": {
-    "access": "readwrite"
-  },
   "environment": {
     "set_vars": {
       "SANDBOX_PROFILE": "pi"
@@ -15,13 +12,12 @@
   "filesystem": {
     "allow": [
       "$HOME/.pi/agent",
-      "$HOME/.config/sentry"
+      "$HOME/.local/share/chrome-devtools-mcp"
     ],
     "read": [
       "$HOME/.pi/agent/extensions",
       "$HOME/.pi/agent/prompts",
-      "$HOME/.pi/agent/themes",
-      "$HOME/.agents/skills"
+      "$HOME/.pi/agent/themes"
     ],
     "read_file": [
       "$HOME/.pi/agent/AGENTS.md",

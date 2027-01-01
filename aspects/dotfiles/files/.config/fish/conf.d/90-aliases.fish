@@ -80,6 +80,8 @@ abbr mr 'mise run --all' # run mise tasks
 abbr dspace 'du -cha --max-depth=1 . | grep -E "M|G"'
 alias pass 'gopass'
 abbr sb sandbox
+abbr pir --set-cursor 'sandbox -p pi -r % pi'
+abbr agyr --set-cursor 'sandbox -p agy -r % agy --dangerously-skip-permissions'
 
 # replicate pbcopy from macos (wl-clipboard on Wayland, xclip on X11)
 if set -q WAYLAND_DISPLAY

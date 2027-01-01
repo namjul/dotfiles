@@ -1,8 +1,20 @@
 function sandbox
   set -l profile base
-  if test (count $argv) -ge 2; and test "$argv[1]" = "--profile"
-    set profile $argv[2]
-    set argv $argv[3..]
+  set -l extra_nono_args
+  while test (count $argv) -ge 2
+    switch $argv[1]
+      case --profile -p
+        set profile $argv[2]
+        set argv $argv[3..]
+      case --read -r --allow -a --read-file --allow-file
+        set -a extra_nono_args $argv[1] $argv[2]
+        set argv $argv[3..]
+      case '*'
+        break
+    end
+  end
+  if test (count $argv) -ge 1; and test "$argv[1]" = "--"
+    set argv $argv[2..]
   end
 
   set -l target_cmd $argv
@@ -10,7 +22,7 @@ function sandbox
     set target_cmd fish --no-config
   end
 
-  set -l nono_args --silent --no-diagnostics --profile $profile --allow-cwd
+  set -l nono_args --silent --no-diagnostics --profile $profile --allow-cwd $extra_nono_args
 
   # Mask decrypted wage plaintexts in the current repo so --allow-cwd cannot read them.
   set -l wage_root (git rev-parse --show-toplevel 2>/dev/null; or echo $PWD)
@@ -26,7 +38,15 @@ function sandbox
     set -a nono_args --allow-unix-socket "$NIRI_SOCKET"
   end
 
-  set -l wage_binds
+  # nono's filesystem.deny cannot overlap an allowed workdir under Landlock, so mask
+  # these directories before nono starts.
+  set -l bwrap_binds
+  for dir in "$HOME/Memex/area" "$HOME/wienfluss"
+    if test -d "$dir"
+      set -a bwrap_binds --tmpfs "$dir"
+    end
+  end
+
   if test -f "$wage_root/.wage.config"
     for line in (cat "$wage_root/.wage.config")
       set line (string trim -- $line)
@@ -34,14 +54,17 @@ function sandbox
         continue
       end
       if test -f "$wage_root/$line"
-        set -a wage_binds --ro-bind /dev/null "$wage_root/$line"
+        set -a bwrap_binds --ro-bind /dev/null "$wage_root/$line"
       end
     end
   end
 
-  set -l nono_bin (mise -C $HOME which nono)
-  if test (count $wage_binds) -gt 0
-    bwrap --dev-bind / / $wage_binds --die-with-parent -- $nono_bin run $nono_args -- $target_cmd
+  set -l nono_bin (command -s nono)
+  if test -z "$nono_bin"; or string match -q '*/mise/shims/*' -- "$nono_bin"
+    set nono_bin (mise -C $HOME which nono)
+  end
+  if test (count $bwrap_binds) -gt 0
+    bwrap --dev-bind / / $bwrap_binds --die-with-parent -- $nono_bin run $nono_args -- $target_cmd
   else
     $nono_bin run $nono_args -- $target_cmd
   end

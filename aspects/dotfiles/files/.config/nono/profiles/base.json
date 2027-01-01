@@ -9,6 +9,7 @@
       "mise_manager",
       "user_caches_linux",
       "linux_temp_read",
+      "linux_sysfs_read",
       "git_config",
       "node_runtime",
       "python_runtime",
@@ -22,12 +23,7 @@
     "af_unix_mediation": "pathname",
     "isolate": {
       "ipc": true,
-      "uts": true,
-      "mounts": true,
-      "extra_masks": [
-        "$HOME/Memex/area",
-        "$HOME/wienfluss"
-      ]
+      "uts": true
     }
   },
   "environment": {
@@ -46,21 +42,21 @@
   },
   "filesystem": {
     "allow": [
+      "$HOME/.config/sentry",
       "$HOME/.local/share/aube",
       "$HOME/.local/share/nvim",
       "$HOME/.local/state/nvim"
     ],
     "read": [
       "/proc",
-      "/sys/bus/pci/devices",
       "$HOME/.config/ripgrep",
       "$HOME/opt/nvim",
       "$HOME/.config/nvim",
       "$HOME/.config/glab-cli",
-      "$HOME/.config/git"
+      "$HOME/.config/git",
+      "$HOME/.agents/skills"
     ],
     "read_file": [
-      "$HOME/.config/mise/config.toml",
       "$HOME/.local/state/vimrc_background"
     ],
     "unix_socket": [
