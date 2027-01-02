@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Generic pre-receive hook installed at /usr/local/lib/git-hooks/pre-receive.
+# Enforces append-only history on refs/heads/main (no deletion, no force-push/rebase).
+
+while read -r old new ref || [[ -n "${ref:-}" ]]; do
+  [[ "${ref:-}" == "refs/heads/main" ]] || continue
+
+  if [[ "${new}" =~ ^0+$ ]]; then
+    echo "pre-receive: deleting refs/heads/main is not allowed." >&2
+    exit 1
+  fi
+
+  if [[ ! "${old}" =~ ^0+$ ]] && ! git merge-base --is-ancestor "${old}" "${new}"; then
+    echo "pre-receive: non-fast-forward update to refs/heads/main is not allowed." >&2
+    exit 1
+  fi
+done

@@ -49,6 +49,12 @@ owner = "root"
 group = "root"
 mode = "0755"
 
+[bootstrap.files."/usr/local/lib/git-hooks/pre-receive"]
+source = "pre-receive"
+owner = "root"
+group = "root"
+mode = "0755"
+
 [bootstrap.files."/usr/local/lib/git-hooks/post-receive"]
 source = "post-receive"
 owner = "root"
