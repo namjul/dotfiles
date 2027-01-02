@@ -58,7 +58,8 @@
       "$HOME/.agents/skills"
     ],
     "read_file": [
-      "$HOME/.local/state/vimrc_background"
+      "$HOME/.local/state/vimrc_background",
+      "$HOME/.config/mise/config.toml"
     ],
     "unix_socket": [
       "$XDG_RUNTIME_DIR/bus",
