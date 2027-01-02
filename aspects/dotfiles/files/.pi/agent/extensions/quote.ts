@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { getNativeClipboard } from '@earendil-works/pi-tui'
 
@@ -8,15 +8,15 @@ export type QuoteResult = { text: string; source: QuoteSource }
 // Linux exposes no metadata that separates a live selection from one made an
 // hour ago, so freshness is tracked by comparing against the last lookup.
 let seenClipboard: string | undefined
-let seenSelection = ''
+let seenSelection: string | undefined
 let lastQuoted = ''
 
-function readClipboardCommand(command: string, args: string[]): string {
-  try {
-    return execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
-  } catch {
-    return ''
-  }
+function readClipboardCommand(command: string, args: ReadonlyArray<string>): Promise<string> {
+  return new Promise((resolve) => {
+    execFile(command, [...args], { encoding: 'utf8' }, (error, stdout) => {
+      resolve(error ? '' : stdout)
+    })
+  })
 }
 
 async function readClipboard(): Promise<string> {
@@ -24,7 +24,7 @@ async function readClipboard(): Promise<string> {
   // tmux `clip` and Pi both write with wl-copy. That X11 read is empty, and an
   // empty string is still a result, so it used to hide the Wayland clipboard.
   if (process.env.WAYLAND_DISPLAY) {
-    const text = readClipboardCommand('wl-paste', ['--no-newline', '--type', 'text'])
+    const text = await readClipboardCommand('wl-paste', ['--no-newline', '--type', 'text'])
     if (text) return text
   }
 
@@ -47,16 +47,16 @@ async function readClipboard(): Promise<string> {
   ]
 
   for (const [command, args] of commands) {
-    const text = readClipboardCommand(command, args)
+    const text = await readClipboardCommand(command, args)
     if (text) return text
   }
 
   return ''
 }
 
-function readPrimarySelection(): string {
+async function readPrimarySelection(): Promise<string> {
   if (process.env.WAYLAND_DISPLAY) {
-    const text = readClipboardCommand('wl-paste', ['--primary', '--no-newline', '--type', 'text'])
+    const text = await readClipboardCommand('wl-paste', ['--primary', '--no-newline', '--type', 'text'])
     if (text) return text
   }
 
@@ -66,7 +66,7 @@ function readPrimarySelection(): string {
   ]
 
   for (const [command, args] of commands) {
-    const text = readClipboardCommand(command, args)
+    const text = await readClipboardCommand(command, args)
     if (text) return text
   }
 
@@ -130,10 +130,14 @@ function remember(result: QuoteResult | undefined): QuoteResult | undefined {
  */
 async function readQuoteSource(ctx: ExtensionContext): Promise<QuoteResult | undefined> {
   const live = await readLiveTuiSelection(ctx)
-  const clipboard = (await readClipboard()).trim()
-  const selection = readPrimarySelection().trim()
+  const [clipboardRaw, selectionRaw] = await Promise.all([
+    readClipboard(),
+    readPrimarySelection()
+  ])
+  const clipboard = clipboardRaw.trim()
+  const selection = selectionRaw.trim()
   const clipboardCopied = seenClipboard !== undefined && clipboard !== seenClipboard
-  const selectionChanged = selection !== '' && selection !== seenSelection
+  const selectionChanged = seenSelection !== undefined && selection !== '' && selection !== seenSelection
 
   seenClipboard = clipboard
   seenSelection = selection
@@ -184,11 +188,21 @@ export default function quoteExtension(pi: ExtensionAPI) {
     }
   })
 
-  // Prime clipboard and PRIMARY so pre-session state cannot trigger on first use.
-  void readClipboard().then((text) => {
-    seenClipboard ??= text.trim()
+  // Prime clipboard and PRIMARY in the background once a UI session starts so
+  // pre-session state cannot trigger on first use without blocking startup.
+  pi.on('session_start', (_event, ctx) => {
+    if (!ctx.hasUI) return
+    if (seenClipboard === undefined) {
+      void readClipboard().then((text) => {
+        seenClipboard ??= text.trim()
+      })
+    }
+    if (seenSelection === undefined) {
+      void readPrimarySelection().then((text) => {
+        seenSelection ??= text.trim()
+      })
+    }
   })
-  seenSelection = readPrimarySelection().trim()
 
   pi.registerShortcut('alt+q', {
     description: 'Quote current selection into editor',
