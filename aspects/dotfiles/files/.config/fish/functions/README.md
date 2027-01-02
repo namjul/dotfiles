@@ -13,7 +13,6 @@ This page is a 1:1 index of the functions you own here. Extra functions defined 
 | Open a pick in `$EDITOR`, skip images/PDFs | `fdo` (Ctrl-O) | `eff` (always `$EDITOR`) |
 | Jump directory | Alt-C → `fzf_change_directory`; Alt-O → `yazicd` | `fzf-cd-widget` is defined by fzf but not bound |
 | Git worktree add/remove | `gwa` / `gwd` | `ga` / `gd` are scmpuff aliases (`git add` / `git diff`) |
-| `t` then Enter | function `t` (tmux attach or `Work`) | `abbr t todo` still expands `t<space>` |
 
 `ff` and `fzf-file-widget` both run fzf over files. The widget walks from the token on the command line and inserts escaped paths. `ff` is a command: `fzf` plus `bat` preview, for piping (`sff`) or opening (`eff`).
 
@@ -64,13 +63,13 @@ This page is a 1:1 index of the functions you own here. Extra functions defined 
 | `s.fish` | `s` | Copy cwd or a path to the clipboard (`~`-prefixed) |
 | `sandbox.fish` | `sandbox` | `nono` (`--profile`/`-p <name>`, default `base`; forwards `--read`/`-r`, `--allow`/`-a`, `--read-file`, `--allow-file`) with `bwrap` for blocked-directory and `.wage.config` plaintext masking; grants read on the enclosing repo root and `$NIRI_SOCKET` |
 | `sff.fish` | `sff` | Newest-first files through `ff`, then `scp` to `$argv[1]` |
-| `t.fish` | `t` | `tmux attach`, or `tmux new -s Work` |
 | `tdl.fish` | `tdl` | Tmux layout: `$EDITOR .`, AI pane(s), terminal strip |
 | `tdlm.fish` | `tdlm` | One `tdl` window per subdirectory |
 | `tm.fish` | `tm` | fzf existing tmux sessions, attach or switch |
 | `transcode-video-1080p.fish` | `transcode-video-1080p` | ffmpeg scale 1920×1080, H.264, copy audio |
 | `transcode-video-4K.fish` | `transcode-video-4K` | ffmpeg HEVC re-encode + AAC; does not scale to 4K |
 | `try.fish` | `try` | Autoload wrapper: `command try exec` then `eval` so `cd` happens in this shell (no `try init` at startup) |
+| `ts.fish` | `ts` | Attach or switch to a tmux session (default: current directory) |
 | `tsl.fish` | `tsl` | Tiled tmux panes all running the same command |
 | `wf.fish` | `wf` | Create or switch to the session named after `<path>`'s folder (default `~/code/wienfluss`) |
 | `y.fish` | `y` | `yazi` and `cd` to the last directory |

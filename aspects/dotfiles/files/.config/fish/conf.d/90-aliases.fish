@@ -57,10 +57,7 @@ abbr zs 'zeit blocks this week'
 abbr zss 'zeit stats this week'
 
 # todo
-abbr T todo
-
-# tmux
-abbr tb "tmux new -s (pwd | sed 's/.*\///g')" # begin tmux session
+abbr t todo
 
 # docker — stay out of the docker group; sudo for CLI, launch-lazydocker for TUI
 abbr dcu "sudo docker compose up"
