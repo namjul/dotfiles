@@ -16,10 +16,10 @@ mise run converge
 Reuse the homelab Telegram bot credentials from `/root/.config/notify/telegram-token` and `/root/.config/notify/routes.json` in **Settings -> Notifications** using an Apprise URL (never commit tokens to the repo):
 
 ```text
-tgram://<bot-token>/<chat-id>
+tgram://<bot-token>/<chat-id>/?format=html&preview=no
 ```
 
-Append `/?topic=<thread-id>` if routing to a Telegram forum topic.
+Set **Notification format** to `HTML` (and leave individual watches on `System default`): `changedetection.io` unconditionally wraps `tgram://` diffs in `<b>` and `<s>` tags, which appear literally if `format=text` is used. Append `&topic=<thread-id>` if routing to a Telegram forum topic.
 
 ## Verify
 
