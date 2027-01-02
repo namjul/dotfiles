@@ -37,6 +37,9 @@ pages:
                   - title: "ca"
                     url: "http://ca.homelab.xyz/"
                     same-tab: true
+                  - title: "changedetection"
+                    url: "https://changedetection.homelab.xyz/"
+                    same-tab: true
                   - title: "health"
                     url: "https://health.homelab.xyz/"
                     same-tab: true

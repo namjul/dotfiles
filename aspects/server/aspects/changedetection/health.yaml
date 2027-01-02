@@ -1,0 +1,9 @@
+endpoints:
+  - name: changedetection
+    group: homelab
+    url: "https://changedetection.{{ vars.DNS_DOMAIN }}/"
+    interval: 60s
+    conditions:
+      - "[STATUS] == 200"
+    alerts:
+      - type: telegram

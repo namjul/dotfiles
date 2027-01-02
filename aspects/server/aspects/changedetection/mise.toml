@@ -1,0 +1,48 @@
+# Loaded via aspects/server/.mise/conf.d/changedetection -> this folder (config_root).
+
+[vars]
+# renovate: datasource=docker depName=ghcr.io/dgtlmoon/changedetection.io
+CHANGEDETECTION_VERSION = "0.71.5"
+
+[bootstrap.files."/etc/caddy/conf.d/changedetection.caddy"]
+source = "caddyfile"
+template = true
+notify = ["caddy"]
+
+[bootstrap.files."/root/.config/health/config/changedetection.yaml"]
+source = "health.yaml"
+template = true
+
+[bootstrap.files."/root/.config/changedetection/compose/compose.yaml"]
+source = "compose.yaml"
+
+[bootstrap.directories."/root/.config/changedetection"]
+mode = "0700"
+
+[bootstrap.directories."/root/.config/changedetection/compose"]
+mode = "0755"
+
+[bootstrap.directories."/root/.local/share/changedetection"]
+group = "homelab"
+mode = "2770"
+
+[bootstrap.files."/root/.config/changedetection/compose.env"]
+template = true
+group = "homelab"
+mode = "0640"
+content = """
+XDG_DATA_HOME={{ vars.XDG_DATA_HOME }}
+HOMELAB_GID={{ exec(command='getent group homelab | cut -d: -f3') }}
+DNS_DOMAIN={{ vars.DNS_DOMAIN }}
+DNS_SERVER_IP={{ vars.DNS_SERVER_IP }}
+CHANGEDETECTION_VERSION={{ vars.CHANGEDETECTION_VERSION }}
+"""
+
+[bootstrap.compose.changedetection]
+project_dir = "/root/.config/changedetection/compose"
+files = ["compose.yaml"]
+env_files = ["/root/.config/changedetection/compose.env"]
+project_name = "changedetection"
+state = "running"
+remove_orphans = true
+depends_on = ["service:docker", "service:caddy"]

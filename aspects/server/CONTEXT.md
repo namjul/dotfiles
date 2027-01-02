@@ -54,6 +54,7 @@ Source code, tests, and webapp conventions for `rss`, `smarthome`, and `mail` li
 | `ollama` | Local CPU-capped Ollama inference service | `aspects/ollama/CONTEXT.md` |
 | `index` | Aspect index (Glance) at `https://homelab.xyz` | `aspects/index/CONTEXT.md` |
 | `git` | Bare Git host over tailnet SSH (`git.homelab.xyz`) and `post-receive` deploy hook | `aspects/git/CONTEXT.md` |
+| `changedetection` | Web page change monitoring (`changedetection.homelab.xyz`) | `aspects/changedetection/CONTEXT.md` |
 | `website` | Static sites / SSG builds (archived) | `archive/website/CONTEXT.md` |
 
 Design history: `docs/plans/archive/2026-09-23-server-homelab-bootstrap-layout.md`. Offline recovery: `docs/homelab-recovery.md`.

@@ -1,0 +1,18 @@
+services:
+  changedetection:
+    container_name: changedetection
+    image: ghcr.io/dgtlmoon/changedetection.io:${CHANGEDETECTION_VERSION:?}
+    ports:
+      - "127.0.0.1:8097:5000"
+    dns:
+      - "${DNS_SERVER_IP:?}"
+    group_add:
+      - "${HOMELAB_GID:?}"
+    environment:
+      TZ: Europe/Vienna
+      BASE_URL: "https://changedetection.${DNS_DOMAIN:?}"
+      HIDE_REFERER: "true"
+      USE_X_SETTINGS: "1"
+    volumes:
+      - ${XDG_DATA_HOME}/changedetection:/datastore
+    restart: unless-stopped
