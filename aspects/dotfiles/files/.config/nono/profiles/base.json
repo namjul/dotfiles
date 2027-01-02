@@ -42,6 +42,7 @@
   },
   "filesystem": {
     "allow": [
+      "$HOME/Memex",
       "$HOME/.config/sentry",
       "$HOME/.local/share/aube",
       "$HOME/.local/share/nvim",
