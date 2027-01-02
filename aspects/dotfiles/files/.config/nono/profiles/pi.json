@@ -23,7 +23,11 @@
       "$HOME/.pi/agent/AGENTS.md",
       "$HOME/.pi/agent/settings.json",
       "$HOME/.pi/agent/models.json",
-      "$HOME/.pi/agent/mcp.json"
+      "$HOME/.pi/agent/mcp.json",
+      "$HOME/.config/pulse/cookie"
+    ],
+    "unix_socket": [
+      "$XDG_RUNTIME_DIR/pulse/native"
     ]
   },
   "network": {
